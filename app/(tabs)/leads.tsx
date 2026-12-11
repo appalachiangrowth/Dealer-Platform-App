@@ -5,9 +5,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Camera, ChevronRight, Search, Send } from 'lucide-react-native';
 import { api } from '../../src/lib/api';
 import { LEAD_STATUS, ago, vehicleName } from '../../src/lib/format';
-import { C, R } from '../../src/lib/theme';
+import { C, R, SHADOW } from '../../src/lib/theme';
 import type { Lead, LeadList, LeadStatus } from '../../src/lib/types';
-import { Badge, Button, Chip, Empty, ErrorView, Field, Input, Loading, notify, tap } from '../../src/components/ui';
+import { Badge, Button, Empty, ErrorView, Field, Input, Loading, Segmented, notify, tap } from '../../src/components/ui';
 
 /** "Hot lead" / "Warm" … from the visitor's website activity (portal: IntentBadges) */
 function Intent({ a }: { a: Lead['activity'] }) {
@@ -82,8 +82,8 @@ export default function Leads() {
       <Text style={st.h}>Leads & Inquiries</Text>
       <Text style={st.sub}>Every message from your website’s contact, vehicle, financing and trade-in forms.</Text>
       <LeadEmail />
-      <View style={st.search}>
-        <Search size={18} color={C.muted} />
+      <View style={[st.search, { marginBottom: 12 }]}>
+        <Search size={18} color={C.faint} />
         <TextInput
           value={q}
           onChangeText={setQ}
@@ -96,16 +96,16 @@ export default function Leads() {
           autoCorrect={false}
         />
       </View>
-      <View style={st.chips}>
-        {([
-          ['', 'All'],
-          ['UNREAD', 'Unread'],
-          ['REPLIED', 'Replied'],
-          ['CLOSED', 'Closed'],
-        ] as ['' | LeadStatus, string][]).map(([k, l]) => (
-          <Chip key={k || 'all'} label={l} count={k === 'UNREAD' && unread ? unread : undefined} active={status === k} onPress={() => setStatus(k)} />
-        ))}
-      </View>
+      <Segmented
+        value={status}
+        onChange={setStatus}
+        options={[
+          { id: '', label: 'All' },
+          { id: 'UNREAD', label: 'Unread', count: unread || undefined },
+          { id: 'REPLIED', label: 'Replied' },
+          { id: 'CLOSED', label: 'Closed' },
+        ]}
+      />
     </View>
   );
 
@@ -162,16 +162,16 @@ export default function Leads() {
 }
 
 const st = StyleSheet.create({
-  h: { fontSize: 20, fontWeight: '800', color: C.ink },
-  emailCard: { backgroundColor: C.card, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, padding: 14, marginBottom: 12 },
-  sub: { fontSize: 13, color: C.muted, marginTop: 4, marginBottom: 12, lineHeight: 19 },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: R.md, paddingHorizontal: 12, height: 48 },
+  h: { fontSize: 24, fontWeight: '800', color: C.ink, letterSpacing: -0.4 },
+  emailCard: { backgroundColor: C.card, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, padding: 14, marginBottom: 12, ...SHADOW },
+  sub: { fontSize: 14, color: C.muted, marginTop: 4, marginBottom: 16, lineHeight: 20 },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: C.card, borderWidth: 1, borderColor: C.lineStrong, borderRadius: R.sm, paddingHorizontal: 12, height: 44 },
   searchInput: { flex: 1, fontSize: 16, color: C.ink, paddingVertical: 0 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12, marginBottom: 12 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, padding: 14, marginBottom: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: C.card, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, padding: 14, marginBottom: 10, ...SHADOW },
   rowUnread: { borderColor: '#BFDBFE', backgroundColor: '#F8FBFF' },
   top: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  name: { flex: 1, fontSize: 16, fontWeight: '700', color: C.ink },
+  name: { flex: 1, fontSize: 15, fontWeight: '600', color: C.ink },
   when: { fontSize: 12, color: C.muted },
   topic: { fontSize: 14, fontWeight: '600', color: C.text },
   msg: { fontSize: 13, color: C.muted, lineHeight: 18 },

@@ -8,14 +8,22 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true,
+      "supportsTablet": false,
       "bundleIdentifier": "com.dealershipplatform.dealerapp",
       "buildNumber": "1",
       "infoPlist": {
         "NSCameraUsageDescription": "Take vehicle photos, record walkaround videos, and scan a buyer’s driver’s license.",
         "NSMicrophoneUsageDescription": "Record sound with your walkaround videos so AI can hear what you say about the vehicle.",
         "NSPhotoLibraryUsageDescription": "Choose vehicle photos, walkaround videos, and your dealership logo.",
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": false,
+          "NSExceptionDomains": {
+            "localhost": {
+              "NSExceptionAllowsInsecureHTTPLoads": true
+            }
+          }
+        }
       }
     },
     "android": {
@@ -49,7 +57,12 @@
           "backgroundColor": "#0F172A"
         }
       ],
-      "expo-secure-store",
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false
+        }
+      ],
       [
         "expo-image-picker",
         {
@@ -57,7 +70,8 @@
           "microphonePermission": "Record sound with your walkaround videos so AI can hear what you say about the vehicle.",
           "photosPermission": "Choose vehicle photos, walkaround videos, and your dealership logo."
         }
-      ]
+      ],
+      "expo-status-bar"
     ],
     "extra": {
       "router": {

@@ -11,7 +11,8 @@ const OVERRIDE_KEY = 'dp_api_url';
 
 export function cleanUrl(raw: string): string {
   let u = String(raw || '').replace(/[<>[\]()\s]/g, '').replace(/\/+$/, '');
-  if (u && !/^https?:\/\//i.test(u)) u = `http://${u}`;
+  // an address typed without http(s):// is a secure one (store builds only allow https)
+  if (u && !/^https?:\/\//i.test(u)) u = `https://${u}`;
   return u;
 }
 

@@ -18,8 +18,11 @@ import { DecodedCard, type DecodedItem } from '../../src/components/DecodedCard'
 import { Button, Cell, Field, Grid, Input, Notice, Select, notify, s as ui, tap } from '../../src/components/ui';
 
 /**
- * Add a vehicle — "Add with AI" (Photos & VIN) or "Add with Video" (Walkaround Video). The only way to add a vehicle,
- * exactly like dealer-portal/app/dealer/inventory/ai/page.tsx:
+ * Add Vehicle — ONE screen for every way of adding a vehicle (no separate "Add with AI" / "Add with Video" / "Add
+ * Manually" screens), laid out like the web portal's /dealer/inventory/ai page on a phone:
+ *  · "AI Smart Input · Quick Fill" at the top: Record / Upload a walkaround video, Take / Upload photos, or type / paste
+ *    the VIN and tap Decode VIN. Any of them fills in the form below; they can be combined (VIN + photos, video + extra photos).
+ *    Works with AI switched off too: Decode VIN and the form still work.
  *  · "Only you can answer these" (price and history, never filled in by AI)
  *  · as soon as the VIN is decoded, or AI has read the video, the "X fields decoded" card (field names only) and the
  *    full vehicle form open below, already filled in; every value is tagged VIN / AI / You / Needs you and can be changed.
@@ -109,7 +112,12 @@ const VSTEPS: [string, string][] = [
 ];
 
 type Mode = 'photos' | 'video';
-type You = { price: string; condition: string; owners: string; accidents: string; notes: string };
+type You = { price: string; condition: string; owners: string; accidents: string; notes: string; title: string };
+/** Title status (Only you can answer this): written into the description's notes part, e.g. "Clean title." */
+const TITLE_STATUS = ['Clean', 'Rebuilt', 'Salvage', 'Flood', 'Lemon Law Buyback', 'Bonded', 'Other'];
+const titleLine = (t: string) => (!t ? '' : t === 'Other' ? '' : `${t} title.`);
+/** the dealer's own words for the description: title status + Dealer notes */
+const dealerNotes = (y: Pick<You, 'notes' | 'title'>) => [titleLine(y.title), String(y.notes || '').trim()].filter(Boolean).join(' ');
 type Res = { v: Record<string, string>; src: Record<string, string>; ev: Record<string, string>; ok: Record<string, boolean> };
 type Tone = 'ok' | 'warn' | 'bad' | 'info';
 type Note = { tone: Tone; text: string };
@@ -130,6 +138,24 @@ function NoteBox({ n }: { n: Note }) {
 }
 function Num({ n, ok }: { n: number | string; ok: boolean }) {
   return <View style={[st.num, ok && st.numOk]}>{ok ? <Check size={13} color="#FFFFFF" /> : <Text style={st.numText}>{n}</Text>}</View>;
+}
+function SourceTile({ title, text, icon, onPress, disabled, tint }: { title: string; text: string; icon: React.ReactNode; onPress: () => void; disabled?: boolean; tint?: string }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
+      onPress={() => {
+        tap();
+        onPress();
+      }}
+      style={({ pressed }) => [st.tile, disabled && { opacity: 0.45 }, pressed && { opacity: 0.85 }]}
+    >
+      <View style={[st.tileIcon, tint ? { backgroundColor: tint } : { backgroundColor: '#F1F5F9' }]}>{icon}</View>
+      <Text style={st.tileTitle} numberOfLines={1} adjustsFontSizeToFit>{title}</Text>
+      <Text style={st.tileText} numberOfLines={1}>{text}</Text>
+    </Pressable>
+  );
 }
 function CardHead({ n, ok, title, text, right }: { n: number | string; ok: boolean; title: string; text?: string; right?: React.ReactNode }) {
   return (
@@ -277,7 +303,7 @@ export default function AddVehicleWithAi() {
   const [guideOpen, setGuideOpen] = useState(false);
 
   // only you
-  const [you, setYou] = useState<You>({ price: '', condition: 'Used', owners: '', accidents: '', notes: '' });
+  const [you, setYou] = useState<You>({ price: '', condition: 'Used', owners: '', accidents: '', notes: '', title: '' });
   const youRef = useRef(you);
   youRef.current = you;
 
@@ -316,8 +342,8 @@ export default function AddVehicleWithAi() {
   };
 
   useEffect(() => {
-    navigation.setOptions({ title: mode === 'video' ? 'Add with Video' : 'Add with AI' });
-  }, [mode, navigation]);
+    navigation.setOptions({ title: 'Add Vehicle' });
+  }, [navigation]);
 
   // keep the screen from being left by accident while there is work on it
   const dirty = !!vin || photos.length > 0 || !!videoInfo;
@@ -422,24 +448,68 @@ export default function AddVehicleWithAi() {
     setPhotos(p);
   };
 
-  const pick = async (from: 'camera' | 'library', kind: 'images' | 'videos') => {
+  /** open the phone's camera or photo / video picker; null when cancelled */
+  const pickAssets = async (from: 'camera' | 'library', kind: 'images' | 'videos'): Promise<ImagePicker.ImagePickerAsset[] | null> => {
     // the camera needs permission; the system photo / video picker does not (Android photo picker / iOS PHPicker)
     if (from === 'camera') {
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) {
         Alert.alert('Camera access needed', 'Allow camera access in your phone settings.');
-        return;
+        return null;
       }
     }
     const r =
       from === 'camera'
         ? await ImagePicker.launchCameraAsync(kind === 'images' ? { mediaTypes: ['images'], quality: 0.85 } : { mediaTypes: ['videos'], videoMaxDuration: 180 })
         : await ImagePicker.launchImageLibraryAsync(
-            kind === 'images' ? { mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: MAX_PHOTOS, orderedSelection: true, quality: 0.85 } : { mediaTypes: ['videos'] },
+            kind === 'images'
+              ? { mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: Math.max(1, MAX_PHOTOS - photosRef.current.length), orderedSelection: true, quality: 0.85 }
+              : { mediaTypes: ['videos'] },
           );
-    if (r.canceled || !r.assets?.length) return;
-    if (kind === 'images') addAssets(r.assets);
-    else void handleVideo(r.assets[0]);
+    if (r.canceled || !r.assets?.length) return null;
+    return r.assets;
+  };
+
+  /* ---------------- AI Smart Input: one place to start (video, photos or VIN) ---------------- */
+  /** Record / Upload walkaround video. Photos added before are replaced by the ones taken from the video (asked first). */
+  const startVideo = async (from: 'camera' | 'library') => {
+    if (!canVideo) return;
+    const go = async () => {
+      const a = await pickAssets(from, 'videos');
+      if (!a) return;
+      setMode('video');
+      void handleVideo(a[0]);
+    };
+    if (modeRef.current === 'photos' && photosRef.current.length) {
+      Alert.alert('Use a video instead?', 'The photos you added are replaced by the best photos from your walkaround video. The VIN and the details you typed are kept.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Use video', onPress: () => void go() },
+      ]);
+      return;
+    }
+    await go();
+  };
+  /** Take / Upload photos. After a video they are added to the photos taken from it. */
+  const startPhotos = async (from: 'camera' | 'library') => {
+    const a = await pickAssets(from, 'images');
+    if (!a) return;
+    if (modeRef.current === 'video' && !videoInfo) setMode('photos');
+    addAssets(a);
+  };
+  /** Decode VIN button (it also looks itself up as soon as all 17 characters are typed) */
+  const decodeNow = () => {
+    const v = vinRef.current;
+    if (v.length !== 17) {
+      setVinHint({ text: `Enter all 17 characters of the VIN (${v.length} so far).`, tone: 'bad' });
+      vinInput.current?.focus();
+      return;
+    }
+    if (/[IOQ]/.test(v)) {
+      setVinHint({ text: 'A VIN never contains I, O or Q. These are usually 1 or 0.', tone: 'bad' });
+      return;
+    }
+    setVinHint({ text: vinOk(v) ? 'Looking up…' : 'Check this VIN: the 9th character doesn’t match the rest, which usually means a typo. Looking it up anyway…', tone: vinOk(v) ? 'muted' : 'warn' });
+    void lookupVin(v);
   };
 
   const photoKey = useMemo(() => photos.map((p) => p.id).sort((a, b) => a - b).join(','), [photos]);
@@ -801,7 +871,7 @@ export default function AddVehicleWithAi() {
     const defFee = defaultsRef.current.fee;
     set('fee', defFee, defFee ? 'auto' : '', defFee ? FEE_NOTE : undefined);
     // the dealer's own notes win; otherwise the AI's short sentences about what it saw
-    aiNotesRef.current = String(y.notes || '').trim() ? '' : String(a?.description || '').trim();
+    aiNotesRef.current = dealerNotes(y) ? '' : String(a?.description || '').trim();
     const vinSafety = d?.safety || [];
     if (a) {
       aiSet('ext', a.exterior_color);
@@ -826,11 +896,11 @@ export default function AddVehicleWithAi() {
     }
     // the description in the dealership's format (it keeps up as the form is filled in)
     {
-      const t = descFrom(Rs.v, aiNotesRef.current || y.notes || '');
+      const t = descFrom(Rs.v, aiNotesRef.current || dealerNotes(y));
       Rs.v.description = t;
       Rs.src.description = t ? 'auto' : 'miss';
       Rs.ev.description = t
-        ? `Written from ${y.notes ? 'your notes' : aiNotesRef.current ? `the VIN record and the ${modeRef.current === 'video' ? 'video' : 'photos'}` : 'the details above'}; price, mileage and fee update as you fill them in. Type in it to make it your own.`
+        ? `Written from ${dealerNotes(y) ? 'your notes' : aiNotesRef.current ? `the VIN record and the ${modeRef.current === 'video' ? 'video' : 'photos'}` : 'the details above'}; price, mileage and fee update as you fill them in. Type in it to make it your own.`
         : 'Please write a short description.';
     }
     // interior color and interior material (cloth, leather …): never from the VIN record, photos or video —
@@ -881,10 +951,10 @@ export default function AddVehicleWithAi() {
   // an automatic description keeps up with the details until the dealer types in it
   useEffect(() => {
     if (res.src.description !== 'auto' || touched.current.has('description')) return;
-    const t = descFrom(res.v, aiNotesRef.current || you.notes || '');
+    const t = descFrom(res.v, aiNotesRef.current || dealerNotes(you));
     if (t && t !== res.v.description) setRes((R) => (R.src.description === 'auto' ? { ...R, v: { ...R.v, description: t } } : R));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [res.v, res.src.description, you.notes]);
+  }, [res.v, res.src.description, you.notes, you.title]);
 
   // duplicate VIN (exact, trimmed, upper-case) — the VIN typed at the top, or the one in the form once it is open
   const formVin = normVin(formOpen && touched.current.has('vin') ? res.v.vin : vin);
@@ -961,6 +1031,7 @@ export default function AddVehicleWithAi() {
     });
     facts.Features = lines(res.v.options);
     facts['Safety features'] = lines(res.v.safety);
+    if (you.title) facts['Title status'] = you.title;
     if (you.notes) facts['Dealer notes'] = you.notes;
     try {
       const r = await aiPost<{ text: string }>('write-description', { facts });
@@ -1221,149 +1292,155 @@ export default function AddVehicleWithAi() {
     );
   };
 
-  const vinStepN = mode === 'video' ? 2 : 1;
-  const youStepN = mode === 'video' ? (photos.length ? 4 : 3) : 3;
+  const youStepN = 2;
   const hintColor = vinHint.tone === 'bad' ? C.bad : vinHint.tone === 'warn' ? '#92400E' : C.muted;
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={90}>
       <ScrollView ref={scroll} style={ui.screen} contentContainerStyle={ui.screenPad} keyboardShouldPersistTaps="handled">
         <View ref={content} collapsable={false}>
-          {status ? (
-            <View style={[st.status, { backgroundColor: aiOff ? C.badSoft : '#EDE9FE' }]}>
-              <Text style={[st.statusText, { color: aiOff ? C.bad : '#5B3FD6' }]} numberOfLines={1}>
-                {aiOff ? 'AI is off' : `✨ AI ready${status.model ? ` · ${status.model.split(' · ')[0]}` : ''}`}
-              </Text>
+          {/* page title, like the web's "← Inventory · Add a vehicle" */}
+          <View style={st.top}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={st.h1}>Add a vehicle</Text>
+              <Text style={st.lead}>Start with a walkaround video, photos or the VIN. The form below fills itself in; check it and publish.</Text>
             </View>
-          ) : null}
-          {aiOff ? (
-            <View>
-              <Notice tone="warn">
-                {me?.tenant?.features?.ai === false
-                  ? 'AI is not switched on for your dealership. The VIN lookup still works, but photos and videos can’t be read.'
-                  : 'AI isn’t switched on for this portal yet. The VIN lookup still works, but photos and videos can’t be read. Ask your platform admin to add the AI key (GEMINI_API_KEY) to the server.'}
-              </Notice>
-              {!formOpen ? <Button small variant="secondary" title="Fill in the form yourself" onPress={() => setFormOpen(true)} style={{ marginTop: -6, marginBottom: 14 }} /> : null}
-            </View>
-          ) : null}
-
-          {/* MODE */}
-          <View style={st.modes} accessibilityRole="radiogroup" accessibilityLabel="How do you want to add this vehicle?">
-            <Pressable
-              accessibilityRole="radio"
-              accessibilityState={{ selected: mode === 'photos' }}
-              onPress={() => {
-                tap();
-                setMode('photos');
-              }}
-              style={[st.mode, mode === 'photos' && st.modeOn]}
-            >
-              <Sparkles size={20} color={mode === 'photos' ? '#1D4ED8' : C.muted} />
-              <Text style={st.modeTitle}>Add with AI</Text>
-              <Text style={st.modeText}>Type the VIN, add photos. AI reads them.</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="radio"
-              accessibilityState={{ selected: mode === 'video', disabled: !canVideo }}
-              disabled={!canVideo}
-              onPress={() => {
-                tap();
-                setMode('video');
-              }}
-              style={[st.mode, mode === 'video' && st.modeOnV, !canVideo && { opacity: 0.5 }]}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Video size={20} color={mode === 'video' ? '#7C3AED' : C.muted} />
-                <View style={st.fastest}>
-                  <Text style={st.fastestText}>Fastest</Text>
-                </View>
+            {status ? (
+              <View style={[st.status, { backgroundColor: aiOff ? C.badSoft : '#F1EDFF' }]}>
+                <Text style={[st.statusText, { color: aiOff ? C.bad : '#5B3FD6' }]} numberOfLines={1}>
+                  {aiOff ? 'AI is off' : `✨ AI ready${status.model ? ` · ${status.model.split(' · ')[0]}` : ''}`}
+                </Text>
               </View>
-              <Text style={st.modeTitle}>Add with Video</Text>
-              <Text style={st.modeText}>{canVideo ? 'One walkaround video. AI finds the VIN, photos and mileage.' : 'Video needs Gemini, OpenRouter or Qwen as the AI.'}</Text>
-            </Pressable>
+            ) : null}
           </View>
+          {aiOff ? (
+            <Notice tone="warn">
+              {me?.tenant?.features?.ai === false
+                ? 'AI is not switched on for your dealership. Decode VIN still works and you fill in the rest; photos and videos are not read.'
+                : 'AI isn’t switched on for this portal yet. Decode VIN still works, but photos and videos can’t be read. Ask your platform admin to add the AI key (GEMINI_API_KEY) to the server.'}
+            </Notice>
+          ) : null}
 
-          {/* VIDEO */}
-          {mode === 'video' ? (
-            <View style={ui.card}>
-              <CardHead n={1} ok={vDone} title="Walkaround video" text="One short video around and inside the car. We take the photos, VIN and mileage from it." />
-              <Pressable onPress={() => setGuideOpen((x) => !x)} style={st.guideHead} accessibilityRole="button">
-                <Text style={st.guideTitle}>How to film (60–90 seconds)</Text>
+          {/* ===================== AI SMART INPUT · QUICK FILL ===================== */}
+          <View style={[ui.card, st.smart]}>
+            <View style={st.smartHead}>
+              <View style={st.smartIcon}>
+                <Sparkles size={18} color="#FFFFFF" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={st.h2}>AI Smart Input · Quick Fill</Text>
+                <Text style={st.p}>Use any one, or combine them. Everything fills in the form below.</Text>
+              </View>
+            </View>
+
+            <View style={st.tiles}>
+              <SourceTile
+                title={mode === 'video' && videoInfo ? 'Record Again' : 'Record Video'}
+                text="Walkaround · fastest"
+                icon={<Video size={22} color="#FFFFFF" />}
+                tint="#7C3AED"
+                onPress={() => void startVideo('camera')}
+                disabled={!canVideo || aiBusy || !!saving}
+              />
+              <SourceTile title="Upload Video" text="From your phone" icon={<Film size={22} color="#7C3AED" />} onPress={() => void startVideo('library')} disabled={!canVideo || aiBusy || !!saving} />
+              <SourceTile title="Take Photos" text="Camera" icon={<Camera size={22} color="#FFFFFF" />} tint={C.blue} onPress={() => void startPhotos('camera')} disabled={!!saving || photos.length >= MAX_PHOTOS} />
+              <SourceTile title="Upload Photos" text={`Up to ${MAX_PHOTOS}`} icon={<Images size={22} color={C.blue} />} onPress={() => void startPhotos('library')} disabled={!!saving || photos.length >= MAX_PHOTOS} />
+            </View>
+            {!canVideo && !aiOff ? <Text style={[st.small, { marginTop: 8 }]}>Video needs Gemini, OpenRouter or Qwen as the AI on the server.</Text> : null}
+
+            {/* walkaround video: guide, file, progress */}
+            {canVideo ? (
+              <Pressable onPress={() => setGuideOpen((x) => !x)} style={st.guideHead} accessibilityRole="button" accessibilityState={{ expanded: guideOpen }}>
+                <Text style={st.guideTitle}>🎥 How to film a walkaround (60–90 seconds)</Text>
                 {guideOpen ? <ChevronUp size={18} color="#5B3FD6" /> : <ChevronDown size={18} color="#5B3FD6" />}
               </Pressable>
-              {guideOpen ? (
-                <View style={st.guide}>
-                  <Text style={st.guideLine}>📱 Hold the phone sideways · 🚶 walk slowly · ☀️ sun behind you · ✋ pause 2 s at each stop</Text>
-                  <Text style={st.guideH}>🚗 Outside</Text>
-                  <Text style={st.guideLine}>1. Stand 2–3 m (8–10 ft) away so the whole car fits, phone at chest height.</Text>
-                  <Text style={st.guideLine}>2. Start at the front-left corner (usually the cover photo), then walk all the way around.</Text>
-                  <Text style={st.guideLine}>3. Step in to 1 m (3 ft) for one wheel and any scratch or dent.</Text>
-                  <Text style={st.guideH}>🪑 Inside</Text>
-                  <Text style={st.guideLine}>4. Film the VIN sticker on the driver door frame from 15–20 cm (6–8 in). Hold still 3 s.</Text>
-                  <Text style={st.guideLine}>5. Dashboard and front seats, then switch the car on and film the mileage up close. Hold still 3 s.</Text>
-                  <Text style={st.guideLine}>6. Back seats and the trunk (and the engine if you like).</Text>
-                </View>
-              ) : null}
-              {videoInfo ? (
-                <View style={st.video}>
-                  <Film size={22} color="#7C3AED" />
-                  <View style={{ flex: 1 }}>
-                    <Text style={st.videoName} numberOfLines={1}>
-                      {videoInfo.name}
-                    </Text>
-                    <Text style={st.small}>{videoInfo.durationMs ? clock(videoInfo.durationMs) : 'length unknown'}</Text>
-                  </View>
-                </View>
-              ) : null}
-              <View style={st.row}>
-                <Button title={videoInfo ? 'Record again' : 'Record video'} icon={<Video size={18} color="#FFFFFF" />} onPress={() => void pick('camera', 'videos')} disabled={!canVideo || aiBusy} style={{ flex: 1 }} />
-                <Button title="Choose video" variant="secondary" icon={<Film size={18} color={C.ink} />} onPress={() => void pick('library', 'videos')} disabled={!canVideo || aiBusy} style={{ flex: 1 }} />
+            ) : null}
+            {guideOpen ? (
+              <View style={st.guide}>
+                <Text style={st.guideLine}>📱 Hold the phone sideways · 🚶 walk slowly · ☀️ sun behind you · ✋ pause 2 s at each stop</Text>
+                <Text style={st.guideH}>🚗 Outside</Text>
+                <Text style={st.guideLine}>1. Stand 8–10 ft away so the whole car fits, phone at chest height.</Text>
+                <Text style={st.guideLine}>2. Start at the front-left corner (usually the cover photo), then walk all the way around.</Text>
+                <Text style={st.guideLine}>3. Step in to about 3 ft for one wheel and any scratch or dent.</Text>
+                <Text style={st.guideH}>🪑 Inside</Text>
+                <Text style={st.guideLine}>4. Film the VIN sticker on the driver door frame from 6–8 in. Hold still 3 s.</Text>
+                <Text style={st.guideLine}>5. Dashboard and front seats, then switch the car on and film the mileage up close. Hold still 3 s.</Text>
+                <Text style={st.guideLine}>6. Back seats and the trunk (and the engine if you like).</Text>
               </View>
-              <Text style={[st.small, { marginTop: 8 }]}>The video stays on your phone; only small still pictures are sent to the AI.</Text>
-              {Object.keys(vsteps).length > 0 ? (
-                <View style={st.steps}>
-                  {VSTEPS.map(([k, t]) => {
-                    const x = vsteps[k];
-                    return (
-                      <View key={k} style={st.stp}>
-                        <View style={[st.dot, x?.st === 'ok' && { backgroundColor: C.ok }, x?.st === 'err' && { backgroundColor: C.bad }, (!x || x.st === 'skip') && { backgroundColor: '#CBD5E1' }]}>
-                          {x?.st === 'run' ? <ActivityIndicator size="small" color="#FFFFFF" style={{ transform: [{ scale: 0.6 }] }} /> : x?.st === 'ok' ? <Check size={12} color="#FFFFFF" /> : x?.st === 'err' ? <Text style={st.dotText}>!</Text> : <Text style={st.dotText}>•</Text>}
-                        </View>
-                        <Text style={[st.stpText, !x && { color: C.faint }, x?.st === 'err' && { color: C.bad }, x?.st === 'skip' && { color: C.muted }]}>{x?.text || t}</Text>
-                      </View>
-                    );
-                  })}
+            ) : null}
+            {mode === 'video' && videoInfo ? (
+              <View style={st.video}>
+                <Film size={22} color="#7C3AED" />
+                <View style={{ flex: 1 }}>
+                  <Text style={st.videoName} numberOfLines={1}>
+                    {videoInfo.name}
+                  </Text>
+                  <Text style={st.small}>{videoInfo.durationMs ? clock(videoInfo.durationMs) : 'length unknown'} · the video stays on your phone; only still pictures are sent to the AI.</Text>
                 </View>
-              ) : null}
-              {vNotes.map((n, i) => (
-                <NoteBox key={i} n={n} />
-              ))}
-            </View>
-          ) : null}
+                {vDone ? <Check size={18} color={C.ok} /> : null}
+              </View>
+            ) : null}
+            {mode === 'video' && Object.keys(vsteps).length > 0 ? (
+              <View style={st.steps}>
+                {VSTEPS.map(([k, t]) => {
+                  const x = vsteps[k];
+                  return (
+                    <View key={k} style={st.stp}>
+                      <View style={[st.dot, x?.st === 'ok' && { backgroundColor: C.ok }, x?.st === 'err' && { backgroundColor: C.bad }, (!x || x.st === 'skip') && { backgroundColor: '#CBD5E1' }]}>
+                        {x?.st === 'run' ? <ActivityIndicator size="small" color="#FFFFFF" style={{ transform: [{ scale: 0.6 }] }} /> : x?.st === 'ok' ? <Check size={12} color="#FFFFFF" /> : x?.st === 'err' ? <Text style={st.dotText}>!</Text> : <Text style={st.dotText}>•</Text>}
+                      </View>
+                      <Text style={[st.stpText, !x && { color: C.faint }, x?.st === 'err' && { color: C.bad }, x?.st === 'skip' && { color: C.muted }]}>{x?.text || t}</Text>
+                    </View>
+                  );
+                })}
+              </View>
+            ) : null}
+            {mode === 'video'
+              ? vNotes.map((n, i) => (
+                  <NoteBox key={i} n={n} />
+                ))
+              : null}
 
-          {/* VIN */}
-          <View style={ui.card}>
-            <CardHead
-              n={vinStepN}
-              ok={!!decoded}
-              title={mode === 'video' ? 'VIN (found in your video)' : 'VIN'}
-              text={mode === 'video' ? 'Filled in from the sticker in your video. Check it, or type it if it couldn’t be read.' : 'We look it up in the official US vehicle database. Most details fill in from this.'}
-            />
+            {/* VIN + Decode VIN */}
+            <View style={st.orRow}>
+              <View style={st.orLine} />
+              <Text style={st.orText}>{mode === 'video' && videoInfo ? 'VIN found in your video' : 'or decode the VIN'}</Text>
+              <View style={st.orLine} />
+            </View>
             <View style={st.labelRow}>
               <Text style={st.label}>
                 VIN <Text style={{ color: C.bad }}>*</Text>
               </Text>
               <Text style={[st.count, vin.length === 17 && { color: C.ok }]}>{vin.length} / 17</Text>
             </View>
-            <Input ref={vinInput} value={vin} onChangeText={onVin} autoCapitalize="characters" autoCorrect={false} maxLength={17} placeholder="17 characters" style={st.mono} />
+            <Input
+              ref={vinInput}
+              value={vin}
+              onChangeText={onVin}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              maxLength={17}
+              placeholder="17-character VIN"
+              style={st.mono}
+              returnKeyType="search"
+              onSubmitEditing={decodeNow}
+            />
+            <Button
+              title={decoded ? '✓ VIN decoded' : 'Decode VIN'}
+              variant={decoded ? 'secondary' : 'primary'}
+              onPress={decodeNow}
+              loading={vinBusy}
+              disabled={vinBusy}
+              style={{ marginTop: 8 }}
+            />
             {vinHint.text ? <Text style={[st.small, { color: hintColor, marginTop: 6 }]}>{vinHint.text}</Text> : null}
             {vinBusy ? (
               <View style={[st.barRow, { backgroundColor: '#EFF6FF' }]}>
                 <ActivityIndicator size="small" color="#1E3A8A" />
-                <Text style={[st.barText, { color: '#1E3A8A' }]}>Looking up the VIN…</Text>
+                <Text style={[st.barText, { color: '#1E3A8A' }]}>Looking up the VIN in the official US vehicle database…</Text>
               </View>
             ) : null}
-            <View style={{ height: 10 }} />
+            {vinNotes.length || dup ? <View style={{ height: 10 }} /> : null}
             {vinNotes.map((n, i) => (
               <NoteBox key={i} n={n} />
             ))}
@@ -1375,29 +1452,21 @@ export default function AddVehicleWithAi() {
             ) : null}
           </View>
 
-          {/* PHOTOS */}
-          {mode === 'photos' || photos.length > 0 ? (
+          {/* PHOTOS (added here, or taken from the video) */}
+          {photos.length > 0 ? (
             <View style={ui.card}>
-              <CardHead
-                n={mode === 'video' ? 3 : 2}
-                ok={photos.length > 0}
-                title={mode === 'video' ? 'Photos from your video' : 'Photos'}
-                text="AI reads colors, interior, features and the mileage from these."
-                right={<Text style={st.count}>{photos.length} / {MAX_PHOTOS}</Text>}
-              />
-              {mode === 'photos' ? (
-                <>
-                  <Text style={[st.small, { marginBottom: 10 }]}>
-                    Add all your photos at once, in any order. Include the dashboard with the car switched on so the mileage can be read. AI puts them in the best order and picks the cover.
-                  </Text>
-                  <View style={st.row}>
-                    <Button title="Take photo" icon={<Camera size={18} color="#FFFFFF" />} onPress={() => void pick('camera', 'images')} disabled={!!saving} style={{ flex: 1 }} />
-                    <Button title="Gallery" variant="secondary" icon={<Images size={18} color={C.ink} />} onPress={() => void pick('library', 'images')} disabled={!!saving} style={{ flex: 1 }} />
-                  </View>
-                </>
-              ) : null}
+              <View style={st.cardTop}>
+                <Text style={[st.h2, { flex: 1 }]}>{mode === 'video' ? 'Photos from your video' : 'Photos'}</Text>
+                <Text style={st.count}>
+                  {photos.length} / {MAX_PHOTOS}
+                </Text>
+              </View>
               <Thumbs photos={photos} onChange={changePhotos} disabled={!!saving} />
               {aiBar}
+              <View style={[st.row, { marginTop: 10 }]}>
+                <Button small variant="secondary" title="Take photo" icon={<Camera size={16} color={C.text} />} onPress={() => void startPhotos('camera')} disabled={!!saving || photos.length >= MAX_PHOTOS} style={{ flex: 1 }} />
+                <Button small variant="secondary" title="Add photos" icon={<Images size={16} color={C.text} />} onPress={() => void startPhotos('library')} disabled={!!saving || photos.length >= MAX_PHOTOS} style={{ flex: 1 }} />
+              </View>
             </View>
           ) : null}
 
@@ -1452,8 +1521,13 @@ export default function AddVehicleWithAi() {
                 </Field>
               </Cell>
               <Cell full>
-                <Field dense label="Anything else you want buyers to know? (optional)" hint="Only what you write here is shared. AI won’t add history details.">
-                  <Input dense multiline value={you.notes} onChangeText={(t) => setYou({ ...you, notes: t })} placeholder="e.g. Clean title, full service records, new tires" style={{ minHeight: 80 }} />
+                <Field dense label="Title status (optional)" hint="Added to the description, e.g. “Clean title.”">
+                  <Select dense value={you.title} options={TITLE_STATUS} onChange={(x) => setYou({ ...you, title: x })} title="Title status" placeholder="Choose…" allowEmpty />
+                </Field>
+              </Cell>
+              <Cell full>
+                <Field dense label="Dealer notes (optional)" hint="Anything else buyers should know. Written into the description word for word; AI won’t add history details.">
+                  <Input dense multiline value={you.notes} onChangeText={(t) => setYou({ ...you, notes: t })} placeholder="e.g. Full service records, new tires, one owner" style={{ minHeight: 80 }} />
                 </Field>
               </Cell>
             </Grid>
@@ -1461,11 +1535,11 @@ export default function AddVehicleWithAi() {
 
           {!formOpen ? (
             <View style={[ui.card, { gap: 4 }]}>
-              <Text style={st.h2}>{mode === 'video' ? 'Upload the walkaround video to start' : 'Enter the VIN to start'}</Text>
+              <Text style={st.h2}>{mode === 'video' && videoInfo ? 'AI is reading your video…' : 'Vehicle details'}</Text>
               <Text style={st.small}>
-                {mode === 'video'
-                  ? 'Once AI processes your video, your completed vehicle form opens here automatically.'
-                  : 'The full vehicle form opens here by itself as soon as the VIN is decoded, already filled in. Nothing to tap.'}
+                {mode === 'video' && videoInfo
+                  ? 'Once AI has read your video, the completed vehicle form opens here automatically.'
+                  : 'Record a video, add photos or decode the VIN above: the full vehicle form opens here by itself, already filled in.'}
               </Text>
               <Pressable onPress={() => setFormOpen(true)} hitSlop={8} accessibilityRole="button">
                 <Text style={st.link}>Fill in the form without a VIN lookup →</Text>
@@ -1543,7 +1617,7 @@ export default function AddVehicleWithAi() {
                     <Text style={[st.barText, { color: '#1E3A8A' }]}>{saving}</Text>
                   </View>
                 ) : null}
-                <Button title="✓ Publish vehicle" onPress={() => void save('PUBLISHED')} loading={!!saving} disabled={!!saving || !!dup} />
+                <Button title="✓ Publish vehicle" variant="success" onPress={() => void save('PUBLISHED')} loading={!!saving} disabled={!!saving || !!dup} />
                 <Button title={savedDraft ? 'Update draft' : 'Save as draft'} variant="secondary" onPress={() => void save('DRAFT')} disabled={!!saving || !!dup} style={{ marginTop: 10 }} />
               </View>
             </>
@@ -1555,16 +1629,23 @@ export default function AddVehicleWithAi() {
 }
 
 const st = StyleSheet.create({
-  status: { alignSelf: 'flex-start', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, marginBottom: 12, maxWidth: '100%' },
+  top: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 14 },
+  h1: { fontSize: 22, fontWeight: '800', color: C.ink, letterSpacing: -0.4 },
+  lead: { fontSize: 13, color: '#526077', marginTop: 4, lineHeight: 19 },
+  smart: { borderColor: '#BFDBFE', borderWidth: 1.5, shadowColor: '#2563EB', shadowOpacity: 0.12, shadowRadius: 12, shadowOffset: { width: 0, height: 2 }, elevation: 3 },
+  smartHead: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14 },
+  smartIcon: { width: 34, height: 34, borderRadius: 8, backgroundColor: '#7C3AED', alignItems: 'center', justifyContent: 'center' },
+  tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  tile: { width: '48%', flexGrow: 1, borderWidth: 1, borderColor: C.line, borderRadius: R.md, backgroundColor: '#F8FAFC', padding: 12, gap: 4 },
+  tileIcon: { width: 40, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
+  tileTitle: { fontSize: 14, fontWeight: '700', color: C.ink },
+  tileText: { fontSize: 12, color: C.muted },
+  orRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 16, marginBottom: 12 },
+  orLine: { flex: 1, height: 1, backgroundColor: C.line },
+  orText: { fontSize: 12, fontWeight: '600', color: C.muted, textTransform: 'uppercase', letterSpacing: 0.5 },
+  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
+  status: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, maxWidth: 150, marginTop: 4 },
   statusText: { fontSize: 12, fontWeight: '800' },
-  modes: { flexDirection: 'row', gap: 10, marginBottom: 14 },
-  mode: { flex: 1, backgroundColor: C.card, borderWidth: 2, borderColor: C.line, borderRadius: R.lg, padding: 12, gap: 4 },
-  modeOn: { borderColor: '#2563EB', backgroundColor: '#F5F9FF' },
-  modeOnV: { borderColor: '#7C3AED', backgroundColor: '#F7F5FF' },
-  modeTitle: { fontSize: 15, fontWeight: '800', color: C.ink, marginTop: 2 },
-  modeText: { fontSize: 12, color: C.muted, lineHeight: 16 },
-  fastest: { backgroundColor: '#EDE9FE', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 1 },
-  fastestText: { fontSize: 10.5, fontWeight: '800', color: '#5B3FD6' },
   hd: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 12 },
   h2: { fontSize: 16, fontWeight: '800', color: C.ink },
   p: { fontSize: 12.5, color: C.muted, lineHeight: 18, marginTop: 2 },
@@ -1582,12 +1663,12 @@ const st = StyleSheet.create({
   barMuted: { backgroundColor: '#F1F5F9', color: '#475569' },
   barRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: R.md, padding: 10, marginTop: 10 },
   barText: { flex: 1, fontSize: 13, lineHeight: 18, fontWeight: '600' },
-  guideHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#F7F5FF', borderRadius: R.md, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 10 },
+  guideHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#F7F5FF', borderRadius: R.md, paddingHorizontal: 12, paddingVertical: 10, marginTop: 12, marginBottom: 0 },
   guideTitle: { fontSize: 13.5, fontWeight: '800', color: '#5B3FD6' },
-  guide: { backgroundColor: '#FAFAFF', borderWidth: 1, borderColor: '#E9E5FF', borderRadius: R.md, padding: 12, marginTop: -6, marginBottom: 10, gap: 4 },
+  guide: { backgroundColor: '#FAFAFF', borderWidth: 1, borderColor: '#E9E5FF', borderRadius: R.md, padding: 12, marginTop: 8, marginBottom: 0, gap: 4 },
   guideH: { fontSize: 13, fontWeight: '800', color: C.ink, marginTop: 6 },
   guideLine: { fontSize: 12.5, color: C.text, lineHeight: 18 },
-  video: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: C.line, borderRadius: R.md, padding: 12, marginBottom: 10 },
+  video: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: C.line, borderRadius: R.md, padding: 12, marginTop: 12 },
   videoName: { fontSize: 14, fontWeight: '700', color: C.ink },
   steps: { marginTop: 12, marginBottom: 6, gap: 2 },
   stp: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 5 },
@@ -1609,8 +1690,8 @@ const st = StyleSheet.create({
   segb: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
   segOn: { backgroundColor: C.primary },
   segText: { fontSize: 14, fontWeight: '700', color: C.text },
-  affix: { flexDirection: 'row', alignItems: 'center', minHeight: 42, borderWidth: 1, borderColor: C.line, borderRadius: R.md, backgroundColor: '#FFFFFF', paddingHorizontal: 10 },
-  affixInput: { flex: 1, minWidth: 0, fontSize: 14, color: C.ink, paddingVertical: 8 },
+  affix: { flexDirection: 'row', alignItems: 'center', minHeight: 42, borderWidth: 1, borderColor: C.lineStrong, borderRadius: R.sm, backgroundColor: '#FFFFFF', paddingHorizontal: 10 },
+  affixInput: { flex: 1, minWidth: 0, fontSize: 15, color: C.ink, paddingVertical: 8 },
   pre: { fontSize: 14, color: C.muted, marginRight: 4, fontWeight: '600' },
   suf: { fontSize: 12.5, color: C.muted, marginLeft: 4, fontWeight: '600' },
   chip: { borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1, marginBottom: 4 },

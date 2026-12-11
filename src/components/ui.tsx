@@ -6,7 +6,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Check, ChevronDown, X } from 'lucide-react-native';
-import { C, R } from '../lib/theme';
+import { C, R, SHADOW } from '../lib/theme';
 import { STATUS_LABEL } from '../lib/format';
 import type { VehicleStatus } from '../lib/types';
 
@@ -46,13 +46,14 @@ export function SectionTitle({ children, right }: { children: React.ReactNode; r
   );
 }
 
-type Variant = 'primary' | 'secondary' | 'danger' | 'ghost' | 'facebook';
+type Variant = 'primary' | 'secondary' | 'danger' | 'ghost' | 'facebook' | 'success';
 export function Button({ title, onPress, variant = 'primary', loading, disabled, icon, style, small }: {
   title: string; onPress?: () => void; variant?: Variant; loading?: boolean; disabled?: boolean; icon?: React.ReactNode; style?: StyleProp<ViewStyle>; small?: boolean;
 }) {
   const off = disabled || loading;
-  const bg = variant === 'primary' ? C.primary : variant === 'danger' ? C.bad : variant === 'facebook' ? C.fb : variant === 'secondary' ? C.card : 'transparent';
-  const fg = variant === 'secondary' ? C.ink : variant === 'ghost' ? C.primary : '#FFFFFF';
+  const bg =
+    variant === 'primary' ? C.primary : variant === 'danger' ? '#DC2626' : variant === 'facebook' ? C.fb : variant === 'success' ? C.green : variant === 'secondary' ? C.card : 'transparent';
+  const fg = variant === 'secondary' ? C.text : variant === 'ghost' ? C.primary : '#FFFFFF';
   return (
     <Pressable
       accessibilityRole="button"
@@ -66,7 +67,7 @@ export function Button({ title, onPress, variant = 'primary', loading, disabled,
       ]}
     >
       {loading ? <ActivityIndicator color={fg} /> : icon}
-      <Text style={[s.btnText, small && { fontSize: 14 }, { color: fg }]} numberOfLines={1}>{title}</Text>
+      <Text style={[s.btnText, small && { fontSize: 13 }, { color: fg }]} numberOfLines={1}>{title}</Text>
     </Pressable>
   );
 }
@@ -176,20 +177,27 @@ export function Chip({ label, active, onPress, count }: { label: string; active?
   );
 }
 
-type Tone = 'ok' | 'warn' | 'bad' | 'info' | 'muted';
-const TONE: Record<Tone, [string, string]> = {
-  ok: [C.okSoft, C.ok], warn: [C.warnSoft, C.warn], bad: [C.badSoft, C.bad], info: [C.primarySoft, C.primary], muted: ['#E2E8F0', C.text],
+type Tone = 'ok' | 'warn' | 'bad' | 'info' | 'muted' | 'violet';
+/** [background, text, ring] — the web portal's Badge colors (emerald / amber / red / blue / slate / violet) */
+const TONE: Record<Tone, [string, string, string]> = {
+  ok: ['#ECFDF5', '#047857', 'rgba(5,150,105,0.25)'],
+  warn: ['#FFFBEB', '#92400E', 'rgba(217,119,6,0.25)'],
+  bad: ['#FEF2F2', '#B91C1C', 'rgba(220,38,38,0.25)'],
+  info: ['#EFF6FF', '#1D4ED8', 'rgba(37,99,235,0.25)'],
+  muted: ['#F1F5F9', '#334155', 'rgba(100,116,139,0.25)'],
+  violet: ['#F5F3FF', '#6D28D9', 'rgba(124,58,237,0.25)'],
 };
 export function Badge({ label, tone = 'muted' }: { label: string; tone?: Tone }) {
-  const [bg, fg] = TONE[tone];
+  const [bg, fg, ring] = TONE[tone];
   return (
-    <View style={[s.badge, { backgroundColor: bg }]}>
+    <View style={[s.badge, { backgroundColor: bg, borderColor: ring }]}>
       <Text style={[s.badgeText, { color: fg }]} numberOfLines={1}>{label}</Text>
     </View>
   );
 }
 export function StatusBadge({ status }: { status: VehicleStatus }) {
-  return <Badge label={STATUS_LABEL[status] || status} tone={status === 'PUBLISHED' ? 'ok' : status === 'SOLD' ? 'info' : 'warn'} />;
+  // web: PUBLISHED green · DRAFT slate · SOLD violet
+  return <Badge label={STATUS_LABEL[status] || status} tone={status === 'PUBLISHED' ? 'ok' : status === 'SOLD' ? 'violet' : 'muted'} />;
 }
 
 export function Loading({ label }: { label?: string }) {
@@ -221,58 +229,190 @@ export function Empty({ title, text }: { title: string; text?: string }) {
 }
 
 export function Notice({ tone = 'info', children }: { tone?: Tone; children: React.ReactNode }) {
-  const [bg, fg] = TONE[tone];
+  const [bg, fg, ring] = TONE[tone];
   return (
-    <View style={[s.notice, { backgroundColor: bg }]}>
+    <View style={[s.notice, { backgroundColor: bg, borderColor: ring }]}>
       <Text style={{ color: fg, fontSize: 14, lineHeight: 20 }}>{children}</Text>
     </View>
   );
 }
 
+/** Page title like the web portal's PageHeader: big bold title, grey description, actions on the right. */
+export function PageHeader({ title, desc, right }: { title: string; desc?: string; right?: React.ReactNode }) {
+  return (
+    <View style={s.pageHead}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={s.pageTitle}>{title}</Text>
+        {desc ? <Text style={s.pageDesc}>{desc}</Text> : null}
+      </View>
+      {right ? <View style={s.pageRight}>{right}</View> : null}
+    </View>
+  );
+}
+
+/** A number tile like the web portal's Stat (uppercase label, big value, small line under it). */
+export function Stat({ label, value, sub, icon, tone, onPress }: {
+  label: string; value: string; sub?: string; icon?: React.ReactNode; tone?: 'ok' | 'warn' | 'bad'; onPress?: () => void;
+}) {
+  const color = tone === 'ok' ? C.ok : tone === 'warn' ? C.warn : tone === 'bad' ? C.bad : C.ink;
+  return (
+    <Pressable
+      disabled={!onPress}
+      onPress={() => {
+        tap();
+        onPress?.();
+      }}
+      style={({ pressed }) => [s.stat, pressed && { opacity: 0.85 }]}
+    >
+      <View style={s.statHead}>
+        <Text style={s.statLabel} numberOfLines={1}>{label}</Text>
+        {icon}
+      </View>
+      <Text style={[s.statValue, { color }, value.length > 7 && { fontSize: 18 }]} numberOfLines={1} adjustsFontSizeToFit>{value}</Text>
+      {sub ? <Text style={s.statSub} numberOfLines={2}>{sub}</Text> : null}
+    </Pressable>
+  );
+}
+
+/** Card with a header row (title + actions) and a line under it, like the web Card with a title. */
+export function TitledCard({ title, right, children, style, pad = true }: { title: string; right?: React.ReactNode; children: React.ReactNode; style?: StyleProp<ViewStyle>; pad?: boolean }) {
+  return (
+    <View style={[s.card, { padding: 0 }, style]}>
+      <View style={s.cardHead}>
+        <Text style={s.cardTitle}>{title}</Text>
+        {right}
+      </View>
+      <View style={pad ? { padding: 16 } : undefined}>{children}</View>
+    </View>
+  );
+}
+
+/** Underlined tabs like the web portal's Tabs. */
+export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: T; label: string; count?: number }[]; value: T; onChange: (id: T) => void }) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.tabs} contentContainerStyle={{ gap: 4 }}>
+      {tabs.map((t) => {
+        const on = t.id === value;
+        return (
+          <Pressable
+            key={t.id}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+            onPress={() => {
+              tap();
+              onChange(t.id);
+            }}
+            style={[s.tab, on && s.tabOn]}
+          >
+            <Text style={[s.tabText, on && { color: C.primary }]}>{t.label}</Text>
+            {t.count !== undefined ? <Text style={[s.tabCount, on && { color: C.primary }]}>{t.count}</Text> : null}
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+/** The web portal's status filter: a white box with segments, the chosen one blue (Inventory, Leads, Deals). */
+export function Segmented<T extends string>({ options, value, onChange }: { options: { id: T; label: string; count?: number }[]; value: T; onChange: (id: T) => void }) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0, marginBottom: 12 }}>
+      <View style={s.seg}>
+        {options.map((o) => {
+          const on = o.id === value;
+          return (
+            <Pressable
+              key={o.id || 'all'}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: on }}
+              onPress={() => {
+                tap();
+                onChange(o.id);
+              }}
+              style={[s.segBtn, on && s.segOn]}
+            >
+              <Text style={[s.segText, on && { color: '#FFFFFF' }]}>
+                {o.label}
+                {o.count !== undefined ? <Text style={{ color: on ? '#BFDBFE' : C.faint }}>{` ${o.count}`}</Text> : null}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </ScrollView>
+  );
+}
+
 export const s = StyleSheet.create({
+  seg: { flexDirection: 'row', backgroundColor: '#FFFFFF', borderRadius: R.sm, padding: 4, borderWidth: 1, borderColor: '#E2E8F0' },
+  segBtn: { borderRadius: 6, paddingHorizontal: 12, paddingVertical: 7 },
+  segOn: { backgroundColor: C.primary },
+  segText: { fontSize: 13, fontWeight: '600', color: '#475569' },
   screen: { flex: 1, backgroundColor: C.bg },
   screenPad: { padding: 16, paddingBottom: 40 },
-  card: { backgroundColor: C.card, borderRadius: R.lg, padding: 16, borderWidth: 1, borderColor: C.line, marginBottom: 14 },
-  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, marginTop: 4 },
-  section: { fontSize: 16, fontWeight: '700', color: C.ink },
-  btn: { minHeight: 50, borderRadius: R.md, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  btnSmall: { minHeight: 40, paddingHorizontal: 12 },
-  btnBorder: { borderWidth: 1, borderColor: C.line },
-  btnText: { fontSize: 16, fontWeight: '700' },
+  // web Card: rounded-2xl, border slate-200, white, shadow-sm
+  card: { backgroundColor: C.card, borderRadius: R.lg, padding: 16, borderWidth: 1, borderColor: C.line, marginBottom: 14, ...SHADOW },
+  cardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 16, paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: C.lineSoft },
+  cardTitle: { fontSize: 14, fontWeight: '700', color: C.ink, flexShrink: 1 },
+  sectionRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, marginTop: 2 },
+  section: { fontSize: 15, fontWeight: '700', color: C.ink },
+  // web Button: rounded-lg, font-semibold
+  btn: { minHeight: 46, borderRadius: R.sm, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  btnSmall: { minHeight: 36, paddingHorizontal: 12 },
+  btnBorder: { borderWidth: 1, borderColor: C.lineStrong },
+  btnText: { fontSize: 15, fontWeight: '600' },
   field: { marginBottom: 14 },
   fieldDense: { marginBottom: 12 },
-  labelDense: { fontSize: 12, marginBottom: 4, flexShrink: 1 },
-  fieldAiDense: { backgroundColor: '#F5F3FF', borderRadius: R.sm, padding: 4, marginHorizontal: -4 },
+  // web Field label: text-xs, semibold, uppercase, tracking-wide, slate-500
+  label: { fontSize: 12, fontWeight: '600', color: C.muted, marginBottom: 6, textTransform: 'uppercase', letterSpacing: 0.5 },
+  // Add-vehicle form labels (aqStyles .lbl): 13px semibold slate-800, not uppercase
+  labelDense: { fontSize: 13, fontWeight: '600', color: '#1E293B', marginBottom: 6, flexShrink: 1, textTransform: 'none', letterSpacing: 0 },
+  labelRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
+  fieldAi: { backgroundColor: '#FBFAFF', borderRadius: R.sm, padding: 8, marginHorizontal: -8 },
+  fieldAiDense: { backgroundColor: '#FBFAFF', borderRadius: R.sm, padding: 4, marginHorizontal: -4 },
+  aiTag: { backgroundColor: '#F1EDFF', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, marginBottom: 6 },
   aiTagDense: { paddingHorizontal: 6, paddingVertical: 1, marginBottom: 4 },
+  aiTagText: { fontSize: 11, fontWeight: '700', color: '#5B3FD6' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5 },
   cell: { width: '50%', paddingHorizontal: 5 },
   cellFull: { width: '100%', paddingHorizontal: 5 },
-  inputDense: { minHeight: 42, paddingHorizontal: 10, fontSize: 14 },
-  label: { fontSize: 13, fontWeight: '600', color: C.text, marginBottom: 6 },
-  labelRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
-  fieldAi: { backgroundColor: '#F5F3FF', borderRadius: R.md, padding: 8, marginHorizontal: -8 },
-  aiTag: { backgroundColor: '#EDE9FE', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2, marginBottom: 6 },
-  aiTagText: { fontSize: 11, fontWeight: '700', color: '#6D28D9' },
-  input: { minHeight: 48, borderWidth: 1, borderColor: C.line, borderRadius: R.md, backgroundColor: '#FFFFFF', paddingHorizontal: 12, fontSize: 16, color: C.ink },
-  inputMulti: { minHeight: 110, paddingTop: 12, textAlignVertical: 'top' },
+  // web input: rounded-lg, border slate-300, white, shadow-sm
+  input: { minHeight: 46, borderWidth: 1, borderColor: C.lineStrong, borderRadius: R.sm, backgroundColor: '#FFFFFF', paddingHorizontal: 12, fontSize: 16, color: C.ink },
+  inputDense: { minHeight: 42, paddingHorizontal: 10, fontSize: 15 },
+  inputMulti: { minHeight: 110, paddingTop: 10, textAlignVertical: 'top' },
   selectRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   selectText: { fontSize: 16, color: C.ink, flex: 1 },
-  error: { color: C.bad, fontSize: 13, marginTop: 5 },
-  hint: { color: C.muted, fontSize: 13, marginTop: 5 },
-  backdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.45)' },
-  sheet: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 18, borderTopRightRadius: 18, maxHeight: '70%' },
+  error: { color: '#DC2626', fontSize: 12, marginTop: 5 },
+  hint: { color: C.muted, fontSize: 12, marginTop: 5, lineHeight: 17 },
+  backdrop: { flex: 1, backgroundColor: 'rgba(15,23,42,0.4)' },
+  sheet: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: '70%' },
   sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, borderBottomWidth: 1, borderBottomColor: C.line },
   sheetTitle: { fontSize: 16, fontWeight: '700', color: C.ink },
   option: { minHeight: 50, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
   optionText: { fontSize: 16, color: C.ink },
-  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 38, paddingHorizontal: 14, borderRadius: 19, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: C.line, marginRight: 8 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, paddingHorizontal: 12, borderRadius: R.sm, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: C.lineStrong, marginRight: 8 },
   chipOn: { backgroundColor: C.primary, borderColor: C.primary },
-  chipText: { fontSize: 14, fontWeight: '600', color: C.text },
+  chipText: { fontSize: 13, fontWeight: '600', color: C.text },
   chipCount: { fontSize: 12, fontWeight: '700', color: C.muted },
-  badge: { alignSelf: 'flex-start', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999 },
-  badgeText: { fontSize: 12, fontWeight: '700' },
+  // web Badge: rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1
+  badge: { alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, borderWidth: 1 },
+  badgeText: { fontSize: 11, fontWeight: '600' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  errTitle: { fontSize: 17, fontWeight: '700', color: C.ink, textAlign: 'center' },
-  errText: { fontSize: 14, color: C.muted, textAlign: 'center', marginTop: 6, lineHeight: 20 },
-  notice: { borderRadius: R.md, padding: 12, marginBottom: 14 },
+  errTitle: { fontSize: 14, fontWeight: '700', color: '#1E293B', textAlign: 'center' },
+  errText: { fontSize: 14, color: C.muted, textAlign: 'center', marginTop: 4, lineHeight: 20 },
+  notice: { borderRadius: R.md, padding: 12, marginBottom: 14, borderWidth: 1 },
+  pageHead: { flexDirection: 'row', alignItems: 'flex-end', flexWrap: 'wrap', gap: 12, marginBottom: 18 },
+  pageTitle: { fontSize: 24, fontWeight: '800', color: C.ink, letterSpacing: -0.4 },
+  pageDesc: { fontSize: 14, color: C.muted, marginTop: 4, lineHeight: 20 },
+  pageRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  stat: { flex: 1, backgroundColor: C.card, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, padding: 14, minHeight: 96, ...SHADOW },
+  statHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+  statLabel: { flex: 1, fontSize: 11, fontWeight: '600', color: C.muted, textTransform: 'uppercase', letterSpacing: 0.5 },
+  statValue: { fontSize: 24, fontWeight: '800', marginTop: 8 },
+  statSub: { fontSize: 12, color: C.muted, marginTop: 3 },
+  tabs: { flexGrow: 0, borderBottomWidth: 1, borderBottomColor: '#E2E8F0', marginBottom: 14 },
+  tab: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 2, borderBottomColor: 'transparent', marginBottom: -1 },
+  tabOn: { borderBottomColor: C.primary },
+  tabText: { fontSize: 14, fontWeight: '600', color: C.muted },
+  tabCount: { fontSize: 12, fontWeight: '700', color: C.faint },
 });

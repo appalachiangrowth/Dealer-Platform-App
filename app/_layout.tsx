@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SessionProvider, useSession } from '../src/lib/session';
 import { ApiError } from '../src/lib/api';
 import { C } from '../src/lib/theme';
+import { ShellProvider, StackHeader } from '../src/components/DealerShell';
 
 /** Sends the user to Login when there is no session (first launch, logout, expired token → 401) and back in after login. */
 function AuthGate() {
@@ -44,31 +45,32 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <QueryClientProvider client={client}>
         <SessionProvider>
-          <StatusBar style="light" />
-          <AuthGate />
-          <Stack
-            screenOptions={{
-              headerStyle: { backgroundColor: C.navy },
-              headerTintColor: '#FFFFFF',
-              headerTitleStyle: { fontWeight: '700' },
-              headerBackTitle: 'Back',
-              contentStyle: { backgroundColor: C.bg },
-            }}
-          >
-            <Stack.Screen name="index" options={{ headerShown: false }} />
-            <Stack.Screen name="login" options={{ headerShown: false }} />
-            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-            <Stack.Screen name="vehicle/add" options={{ title: 'Add a vehicle' }} />
-            <Stack.Screen name="vehicle/new" options={{ title: 'Add Manually' }} />
-            <Stack.Screen name="vehicle/ai" options={{ title: 'Add with AI' }} />
-            <Stack.Screen name="design" options={{ title: 'Design & Colors' }} />
-            <Stack.Screen name="vehicle/[id]" options={{ title: 'Vehicle' }} />
-            <Stack.Screen name="vehicle/edit/[id]" options={{ title: 'Edit Vehicle' }} />
-            <Stack.Screen name="lead/[id]" options={{ title: 'Inquiry' }} />
-            <Stack.Screen name="deals/index" options={{ title: 'Deals' }} />
-            <Stack.Screen name="deals/new" options={{ title: 'Sell car' }} />
-            <Stack.Screen name="deals/[id]" options={{ title: 'Deal' }} />
-          </Stack>
+          <ShellProvider>
+            <StatusBar style="dark" />
+            <AuthGate />
+            <Stack
+              screenOptions={{
+                // the web portal's white top bar (‹ Back · title · ☰ menu) on every page opened on top
+                header: ({ options, route }) => <StackHeader title={typeof options.title === 'string' ? options.title : route.name} />,
+                contentStyle: { backgroundColor: C.bg },
+              }}
+            >
+              <Stack.Screen name="index" options={{ headerShown: false }} />
+              <Stack.Screen name="login" options={{ headerShown: false }} />
+              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+              {/* one "Add Vehicle" screen (like /dealer/inventory/ai): add / new only forward to it */}
+              <Stack.Screen name="vehicle/ai" options={{ title: 'Add Vehicle' }} />
+              <Stack.Screen name="vehicle/add" options={{ title: 'Add Vehicle' }} />
+              <Stack.Screen name="vehicle/new" options={{ title: 'Add Vehicle' }} />
+              <Stack.Screen name="design" options={{ title: 'Design & Colors' }} />
+              <Stack.Screen name="vehicle/[id]" options={{ title: 'Vehicle' }} />
+              <Stack.Screen name="vehicle/edit/[id]" options={{ title: 'Edit Vehicle' }} />
+              <Stack.Screen name="lead/[id]" options={{ title: 'Inquiry' }} />
+              <Stack.Screen name="deals/index" options={{ title: 'Deals & Bill of Sale' }} />
+              <Stack.Screen name="deals/new" options={{ title: 'New Deal' }} />
+              <Stack.Screen name="deals/[id]" options={{ title: 'Deal' }} />
+            </Stack>
+          </ShellProvider>
         </SessionProvider>
       </QueryClientProvider>
     </SafeAreaProvider>

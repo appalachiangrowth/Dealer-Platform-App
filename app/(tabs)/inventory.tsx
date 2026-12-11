@@ -2,13 +2,14 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlatList, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
-import { Facebook, ImageOff, Search, Sparkles, Video, X } from 'lucide-react-native';
+import { Facebook, ImageOff, Plus, Search, Sparkles, X } from 'lucide-react-native';
 import { api, mediaUrl } from '../../src/lib/api';
-import { C, R } from '../../src/lib/theme';
+import { C, R, SHADOW } from '../../src/lib/theme';
 import { cover, miles, money, vehicleName } from '../../src/lib/format';
 import type { AiCommand, Vehicle, VehicleList, VehicleStatus } from '../../src/lib/types';
 import { looksLikeQuestion } from '../../src/lib/search';
-import { Badge, Button, Chip, Empty, ErrorView, Loading, Notice, StatusBadge, tap } from '../../src/components/ui';
+import { Badge, Button, Empty, ErrorView, Loading, Notice, StatusBadge, tap } from '../../src/components/ui';
+import { ADD_VEHICLE_PATH, useGo } from '../../src/components/DealerShell';
 
 type Filter = '' | VehicleStatus;
 const FILTERS: [Filter, string][] = [['', 'All'], ['PUBLISHED', 'For sale'], ['DRAFT', 'Drafts'], ['SOLD', 'Sold']];
@@ -49,7 +50,7 @@ function VehicleCard({ v, onPress }: { v: Vehicle; onPress: () => void }) {
         </Text>
         <View style={st.badges}>
           <StatusBadge status={v.status} />
-          {cgIssues === 0 ? <Badge label="CarGurus ✓" tone="ok" /> : cgIssues > 0 ? <Badge label={`CarGurus: ${cgIssues} to fix`} tone="warn" /> : undefined}
+          {cgIssues === 0 ? <Badge label="On CarGurus" tone="ok" /> : cgIssues > 0 ? <Badge label={`CarGurus: ${cgIssues} to fix`} tone="warn" /> : undefined}
           {v.status === 'PUBLISHED' && v.syndicateFacebook !== false ? (
             <View style={st.fb}>
               <Facebook size={13} color={C.fb} />
@@ -63,6 +64,7 @@ function VehicleCard({ v, onPress }: { v: Vehicle; onPress: () => void }) {
 
 export default function Inventory() {
   const router = useRouter();
+  const go = useGo();
   const params = useLocalSearchParams<{ ask?: string }>();
   const [text, setText] = useState('');
   const [filter, setFilter] = useState<Filter>('');
@@ -150,6 +152,51 @@ export default function Inventory() {
   return (
     <View style={st.wrap}>
       <View style={st.top}>
+        {/* the web portal's PageHeader: Inventory + "+ Add vehicle" */}
+        <View style={st.head}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={st.h1}>Inventory</Text>
+            <Text style={st.desc}>Published vehicles appear online; drafts and sold vehicles stay hidden.</Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Add vehicle"
+            onPress={() => {
+              tap();
+              go(ADD_VEHICLE_PATH);
+            }}
+            style={({ pressed }) => [st.addBtn, pressed && { opacity: 0.85 }]}
+          >
+            <Plus size={16} color="#FFFFFF" />
+            <Text style={st.addText}>Add vehicle</Text>
+          </Pressable>
+        </View>
+        {/* status filter: the web's segmented control (blue when chosen) */}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16 }} style={{ flexGrow: 0 }}>
+          <View style={st.seg}>
+            {FILTERS.map(([f, label]) => {
+              const on = filter === f;
+              const n = countOf(f);
+              return (
+                <Pressable
+                  key={f || 'all'}
+                  onPress={() => {
+                    tap();
+                    setFilter(f);
+                  }}
+                  style={[st.segBtn, on && st.segOn]}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: on }}
+                >
+                  <Text style={[st.segText, on && { color: '#FFFFFF' }]}>
+                    {label}
+                    {n !== undefined ? <Text style={{ color: on ? '#BFDBFE' : C.faint }}>{` ${n}`}</Text> : null}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </ScrollView>
         <View style={[st.search, mode === 'ai' && st.searchAi]}>
           {mode === 'ai' ? <Sparkles size={18} color="#6D28D9" /> : <Search size={18} color={C.muted} />}
           <TextInput
@@ -159,7 +206,7 @@ export default function Inventory() {
               if (ai) setAi(null);
             }}
             onSubmitEditing={submit}
-            placeholder={mode === 'ai' ? 'Ask: red SUV under 25000 with low mileage' : 'Search year, make, model, VIN or stock #'}
+            placeholder={mode === 'ai' ? 'Ask: red SUV under $25,000 with low mileage' : 'Search make, model, stock number or VIN'}
             placeholderTextColor={C.faint}
             style={st.searchInput}
             autoCapitalize="none"
@@ -186,11 +233,6 @@ export default function Inventory() {
             <Text style={[st.modeText, mode === 'ai' && { color: '#FFFFFF' }]}>AI</Text>
           </Pressable>
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 10 }}>
-          {FILTERS.map(([f, label]) => (
-            <Chip key={f || 'all'} label={label} active={filter === f} count={countOf(f)} onPress={() => setFilter(f)} />
-          ))}
-        </ScrollView>
       </View>
 
       {mode === 'ai' && !ai ? (
@@ -208,7 +250,7 @@ export default function Inventory() {
           data={aiItems}
           keyExtractor={(v) => v.id}
           renderItem={({ item }) => <VehicleCard v={item} onPress={() => open(item)} />}
-          contentContainerStyle={{ padding: 16, paddingBottom: 140 }}
+          contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
             <View style={st.aiBox}>
@@ -220,7 +262,7 @@ export default function Inventory() {
                 {filter ? <Badge label={FILTERS.find(([f]) => f === filter)?.[1] || filter} /> : undefined}
               </View>
               {ai.r.intent === 'action' ? <Text style={st.aiNote}>That is a change, not a search. Nothing was changed — the search box only looks things up.</Text> : undefined}
-              {ai.r.intent === 'navigate' ? <Text style={st.aiNote}>Use the tabs below to open that page.</Text> : undefined}
+              {ai.r.intent === 'navigate' ? <Text style={st.aiNote}>Use the ☰ menu to open that page.</Text> : undefined}
               <Button small variant="secondary" title="Clear" icon={<X size={15} color={C.ink} />} onPress={clear} style={{ alignSelf: 'flex-start', marginTop: 10 }} />
             </View>
           }
@@ -257,12 +299,12 @@ export default function Inventory() {
           data={list.data?.items || []}
           keyExtractor={(v) => v.id}
           renderItem={({ item }) => <VehicleCard v={item} onPress={() => open(item)} />}
-          contentContainerStyle={{ padding: 16, paddingBottom: 140 }}
+          contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={list.isRefetching} onRefresh={() => void list.refetch()} tintColor={C.primary} />}
           ListEmptyComponent={
             <View>
-              <Empty title={q || filter ? 'No vehicles match' : 'No vehicles yet'} text={q || filter ? 'Try another search or filter.' : 'Tap + to add your first vehicle.'} />
+              <Empty title={q || filter ? 'No vehicles match' : 'No vehicles yet'} text={q || filter ? 'Try another search or status.' : 'Your lot is empty. Tap “Add vehicle” to add your first one with a video, photos or the VIN.'} />
               {q ? (
                 <Button
                   small
@@ -286,41 +328,23 @@ export default function Inventory() {
         />
       )}
 
-      {/* no manual "Add vehicle": Add with AI (Photos & VIN) or Add with Video, like the web portal */}
-      <View style={st.fabs} pointerEvents="box-none">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Add with AI"
-          onPress={() => {
-            tap();
-            router.push({ pathname: '/vehicle/ai', params: { mode: 'photos' } });
-          }}
-          style={({ pressed }) => [st.fab, pressed && { opacity: 0.85 }]}
-        >
-          <Sparkles size={18} color="#FFFFFF" />
-          <Text style={st.fabText}>Add with AI</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Add with Video"
-          onPress={() => {
-            tap();
-            router.push({ pathname: '/vehicle/ai', params: { mode: 'video' } });
-          }}
-          style={({ pressed }) => [st.fab, { backgroundColor: '#7C3AED' }, pressed && { opacity: 0.85 }]}
-        >
-          <Video size={18} color="#FFFFFF" />
-          <Text style={st.fabText}>Add with Video</Text>
-        </Pressable>
-      </View>
     </View>
   );
 }
 
 const st = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: C.bg },
-  top: { backgroundColor: C.card, borderBottomWidth: 1, borderBottomColor: C.line },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 8, margin: 16, marginBottom: 10, paddingHorizontal: 12, height: 46, borderRadius: R.md, backgroundColor: C.bg, borderWidth: 1, borderColor: C.line },
+  top: { backgroundColor: C.bg, paddingTop: 16 },
+  head: { flexDirection: 'row', alignItems: 'flex-end', gap: 12, paddingHorizontal: 16, marginBottom: 14 },
+  h1: { fontSize: 24, fontWeight: '800', color: C.ink, letterSpacing: -0.4 },
+  desc: { fontSize: 13, color: C.muted, marginTop: 3, lineHeight: 18 },
+  addBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: 14, borderRadius: R.sm, backgroundColor: C.primary },
+  addText: { color: '#FFFFFF', fontSize: 14, fontWeight: '600' },
+  seg: { flexDirection: 'row', backgroundColor: '#FFFFFF', borderRadius: R.sm, padding: 4, borderWidth: 1, borderColor: '#E2E8F0' },
+  segBtn: { borderRadius: 6, paddingHorizontal: 12, paddingVertical: 7 },
+  segOn: { backgroundColor: C.primary },
+  segText: { fontSize: 13, fontWeight: '600', color: '#475569' },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 12, marginBottom: 2, paddingHorizontal: 12, height: 44, borderRadius: R.sm, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: C.lineStrong },
   searchInput: { flex: 1, fontSize: 16, color: C.ink, paddingVertical: 0 },
   searchAi: { borderColor: '#A78BFA', backgroundColor: '#FAF5FF' },
   modeBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 30, paddingHorizontal: 9, borderRadius: 15, backgroundColor: '#EDE9FE' },
@@ -330,17 +354,14 @@ const st = StyleSheet.create({
   aiReply: { fontSize: 15, fontWeight: '600', color: C.ink, lineHeight: 21 },
   aiChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
   aiNote: { fontSize: 13, color: C.warn, marginTop: 8, lineHeight: 18 },
-  card: { flexDirection: 'row', backgroundColor: C.card, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, marginBottom: 12, overflow: 'hidden' },
+  card: { flexDirection: 'row', backgroundColor: C.card, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, marginBottom: 12, overflow: 'hidden', ...SHADOW },
   thumb: { width: 118, minHeight: 104, backgroundColor: '#E2E8F0' },
   noThumb: { alignItems: 'center', justifyContent: 'center' },
   body: { flex: 1, padding: 12 },
-  name: { fontSize: 16, fontWeight: '700', color: C.ink },
-  price: { fontSize: 17, fontWeight: '800', color: C.primary, marginTop: 3 },
+  name: { fontSize: 15, fontWeight: '600', color: C.ink },
+  price: { fontSize: 16, fontWeight: '700', color: C.ink, marginTop: 3 },
   meta: { fontSize: 13, color: C.muted, marginTop: 2 },
   badges: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 8 },
   fb: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#E7F0FE', alignItems: 'center', justifyContent: 'center' },
   more: { textAlign: 'center', color: C.muted, fontSize: 13, paddingVertical: 12 },
-  fabs: { position: 'absolute', right: 16, bottom: 20, gap: 10, alignItems: 'flex-end' },
-  fab: { flexDirection: 'row', alignItems: 'center', gap: 7, height: 46, paddingHorizontal: 16, borderRadius: 23, backgroundColor: C.primary, elevation: 6, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 8, shadowOffset: { width: 0, height: 4 } },
-  fabText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
 });

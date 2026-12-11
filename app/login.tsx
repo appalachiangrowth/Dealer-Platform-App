@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { CarFront, Eye, EyeOff, Server } from 'lucide-react-native';
+import { StatusBar } from 'expo-status-bar';
+import { Eye, EyeOff, Server } from 'lucide-react-native';
 import { useSession } from '../src/lib/session';
 import { ApiError } from '../src/lib/api';
 import { ENV_API_URL, getApiUrl, setApiUrl } from '../src/lib/config';
@@ -56,17 +57,23 @@ export default function Login() {
 
   return (
     <SafeAreaView style={st.wrap}>
+      <StatusBar style="light" />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={st.scroll} keyboardShouldPersistTaps="handled">
+          {/* the web portal's sign-in page (AuthCard) */}
           <View style={st.brand}>
             <View style={st.logo}>
-              <CarFront size={34} color="#FFFFFF" />
+              <Text style={st.logoText}>AGS</Text>
             </View>
-            <Text style={st.title}>Dealership Portal</Text>
-            <Text style={st.sub}>Log in to manage your vehicles, photos and listings.</Text>
+            <View>
+              <Text style={st.title}>Dealer Platform</Text>
+              <Text style={st.sub}>Appalachian Growth Solutions</Text>
+            </View>
           </View>
 
           <View style={st.card}>
+            <Text style={st.cardTitle}>Dealer Portal sign in</Text>
+            <Text style={st.cardDesc}>Manage your vehicles, photos, inquiries and listings.</Text>
             {choices.length > 0 ? (
               <View>
                 <Text style={st.choose}>This login belongs to several dealerships. Which one?</Text>
@@ -153,16 +160,19 @@ export default function Login() {
 }
 
 const st = StyleSheet.create({
-  wrap: { flex: 1, backgroundColor: C.navy },
-  scroll: { flexGrow: 1, justifyContent: 'center', padding: 20 },
-  brand: { alignItems: 'center', marginBottom: 22 },
-  logo: { width: 68, height: 68, borderRadius: 20, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
-  title: { color: '#FFFFFF', fontSize: 26, fontWeight: '800' },
-  sub: { color: '#CBD5E1', fontSize: 15, marginTop: 6, textAlign: 'center' },
-  card: { backgroundColor: '#FFFFFF', borderRadius: 20, padding: 20 },
+  wrap: { flex: 1, backgroundColor: '#0B3A63' },
+  scroll: { flexGrow: 1, justifyContent: 'center', padding: 16 },
+  brand: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, marginBottom: 24 },
+  logo: { width: 44, height: 44, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.15)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)', alignItems: 'center', justifyContent: 'center' },
+  logoText: { color: '#FFFFFF', fontSize: 17, fontWeight: '800' },
+  title: { color: '#FFFFFF', fontSize: 18, fontWeight: '700' },
+  sub: { color: 'rgba(255,255,255,0.7)', fontSize: 12, marginTop: 1 },
+  card: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 24, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 30, shadowOffset: { width: 0, height: 20 }, elevation: 12 },
+  cardTitle: { fontSize: 20, fontWeight: '800', color: C.ink },
+  cardDesc: { fontSize: 14, color: C.muted, marginTop: 4, marginBottom: 22 },
   choose: { fontSize: 15, color: C.text, marginBottom: 14 },
   pwRow: { flexDirection: 'row', alignItems: 'center' },
-  eye: { position: 'absolute', right: 12, height: 48, justifyContent: 'center' },
+  eye: { position: 'absolute', right: 12, height: 46, justifyContent: 'center' },
   errBox: { backgroundColor: C.badSoft, borderRadius: R.md, padding: 12, marginBottom: 14 },
   errText: { color: C.bad, fontSize: 14 },
   advBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, marginTop: 18 },

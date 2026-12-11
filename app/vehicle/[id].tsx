@@ -165,8 +165,8 @@ export default function VehicleDetails() {
 
 const st = StyleSheet.create({
   photo: { width: 280, height: 200, borderRadius: R.lg, backgroundColor: '#E2E8F0' },
-  name: { fontSize: 21, fontWeight: '800', color: C.ink },
-  price: { fontSize: 22, fontWeight: '800', color: C.primary, marginTop: 4 },
+  name: { fontSize: 22, fontWeight: '800', color: C.ink, letterSpacing: -0.3 },
+  price: { fontSize: 20, fontWeight: '700', color: C.ink, marginTop: 4 },
   meta: { fontSize: 14, color: C.muted, marginTop: 2 },
   badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
   saving: { fontSize: 13, color: C.muted, marginTop: 8 },

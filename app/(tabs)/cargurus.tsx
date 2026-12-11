@@ -8,7 +8,7 @@ import { useSession } from '../../src/lib/session';
 import { C, R } from '../../src/lib/theme';
 import { dateTime, money } from '../../src/lib/format';
 import type { CgDispatch, CgDryRun, CgMonitor, CgRow } from '../../src/lib/types';
-import { Badge, Button, Card, Chip, ErrorView, Loading, Notice, Screen, SectionTitle, notify, tap } from '../../src/components/ui';
+import { Badge, Button, Card, Chip, ErrorView, Loading, Notice, PageHeader, Screen, SectionTitle, notify, tap } from '../../src/components/ui';
 
 const SYNC: Record<string, string> = {
   uploaded: 'sent to CarGurus',
@@ -146,6 +146,7 @@ export default function CarGurus() {
     if (off)
       return (
         <Screen onRefresh={() => void mon.refetch()} refreshing={mon.isRefetching}>
+          <PageHeader title="CarGurus" desc="Your vehicles on CarGurus: feed status, what is ready and what needs attention." />
           <Notice tone="warn">{(mon.error as Error).message}</Notice>
         </Screen>
       );
@@ -163,6 +164,7 @@ export default function CarGurus() {
 
   return (
     <Screen refreshing={mon.isRefetching} onRefresh={() => void mon.refetch()}>
+      <PageHeader title="CarGurus" desc="Your vehicles on CarGurus: feed status, what is ready and what needs attention." />
       <Card>
         <SectionTitle>Connection & feed</SectionTitle>
         <View style={st.kv}>
@@ -279,7 +281,7 @@ const st = StyleSheet.create({
   kvV: { fontSize: 14, color: C.ink, fontWeight: '700', flexShrink: 1, textAlign: 'right' },
   stats: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5, marginBottom: 8 },
   stat: { width: '50%', padding: 5 },
-  statCard: { backgroundColor: C.card, borderRadius: R.md, borderWidth: 1, borderColor: C.line, padding: 12, minHeight: 78 },
+  statCard: { backgroundColor: C.card, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, padding: 12, minHeight: 78 },
   statK: { fontSize: 11, fontWeight: '700', color: C.muted, textTransform: 'uppercase' },
   statN: { fontSize: 24, fontWeight: '800', color: C.ink, marginTop: 2 },
   statSub: { fontSize: 12, color: C.muted, marginTop: 2 },

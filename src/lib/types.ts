@@ -165,6 +165,11 @@ export interface Dashboard {
   averagePrice: number;
   leads: { last7: number; last30: number; unread: number };
   progress: number;
+  /** website setup steps (same list as the web portal's Overview) */
+  checklist?: { id: string; done: boolean; href?: string; desc?: string }[];
+  recentVehicles?: { id: string; images: string[]; price: number | string | null; status: string; year?: number; make?: string; model?: string; trim?: string }[];
+  latestLeads?: { id: string; name: string; topic: string; message: string; status: string; createdAt: string }[];
+  posts?: number;
 }
 
 /** POST /dealer/ai/decode-vin { vin } */

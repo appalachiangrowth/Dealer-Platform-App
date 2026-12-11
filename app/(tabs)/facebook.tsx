@@ -8,7 +8,7 @@ import { api, mediaUrl } from '../../src/lib/api';
 import { C, R } from '../../src/lib/theme';
 import { cover, dateTime, money, vehicleName } from '../../src/lib/format';
 import type { FbItem, FbQuickConfig, FbResult, FbRun, FbState, Vehicle, VehicleList } from '../../src/lib/types';
-import { Badge, Button, Card, Field, Input, Notice, Screen, SectionTitle, notify, tap } from '../../src/components/ui';
+import { Badge, Button, Card, Field, Input, Notice, PageHeader, Screen, SectionTitle, notify, tap } from '../../src/components/ui';
 import { useSession } from '../../src/lib/session';
 import { getApiUrl } from '../../src/lib/config';
 
@@ -323,6 +323,7 @@ export default function FacebookTab() {
 
   return (
     <Screen refreshing={refreshing} onRefresh={refresh}>
+      <PageHeader title="Facebook Marketplace" desc="Post your vehicles to your Facebook profile and Marketplace." />
       <Card>
         <SectionTitle right={<Badge label={cfg.isLoading ? 'Checking…' : connected ? 'Connected' : cfg.data?.connection.loginLost ? 'Login lost' : 'Not connected'} tone={connected ? 'ok' : cfg.isLoading ? 'muted' : 'warn'} />}>
           Facebook account
@@ -545,7 +546,7 @@ const st = StyleSheet.create({
   vehicleBox: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: C.line, borderRadius: R.md, padding: 12, marginBottom: 14, minHeight: 64 },
   pickHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16 },
   pickTitle: { fontSize: 20, fontWeight: '800', color: C.ink },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, paddingHorizontal: 12, height: 46, borderRadius: R.md, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: C.line },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, paddingHorizontal: 12, height: 44, borderRadius: R.sm, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: C.lineStrong },
   searchInput: { flex: 1, fontSize: 16, color: C.ink, paddingVertical: 0 },
   pickRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#FFFFFF', borderRadius: R.md, borderWidth: 1, borderColor: C.line, padding: 10, marginBottom: 10 },
   pickThumb: { width: 64, height: 48, borderRadius: 8, backgroundColor: '#E2E8F0' },

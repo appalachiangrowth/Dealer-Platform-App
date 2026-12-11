@@ -1,15 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Image, KeyboardAvoidingView, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Image, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import Constants from 'expo-constants';
-import { useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building2, ChevronRight, ExternalLink, LogOut, Palette, Shield, Trash2, Upload } from 'lucide-react-native';
+import { Building2, Upload } from 'lucide-react-native';
 import { api, ApiError, mediaUrl, uploadPhoto } from '../../src/lib/api';
 import { useSession } from '../../src/lib/session';
 import { C, R } from '../../src/lib/theme';
 import type { Hours, SettingsAnswer } from '../../src/lib/types';
-import { Button, Card, ErrorView, Field, Input, Loading, Notice, Screen, SectionTitle, notify } from '../../src/components/ui';
+import { Button, ErrorView, Field, Input, Loading, Notice, PageHeader, Screen, TitledCard, notify } from '../../src/components/ui';
+import { useGo } from '../../src/components/DealerShell';
 import { fullHours, HoursEditor, hoursProblems } from '../../src/components/HoursEditor';
 
 /** Business details synced with GET / PATCH /dealer/settings (backend/src/tenants/settings.fields.ts) */
@@ -25,8 +24,8 @@ function formFrom(a: SettingsAnswer): Form {
 
 export default function BusinessTab() {
   const qc = useQueryClient();
-  const router = useRouter();
-  const { me, dealership, logout, reload, can, isOwner } = useSession();
+  const go = useGo();
+  const { reload, can } = useSession();
   const [form, setForm] = useState<Form | null>(null);
   const [saved, setSaved] = useState<Form | null>(null);
   const [errors, setErrors] = useState<Partial<Record<keyof Form, string>>>({});
@@ -111,136 +110,15 @@ export default function BusinessTab() {
     }
   };
 
-  const confirmLogout = () =>
-    Alert.alert('Log out?', undefined, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Log out', style: 'destructive', onPress: () => void logout() },
-    ]);
-
-  const designLink = can('design') ? (
-    <Pressable onPress={() => router.push('/design')} style={st.link} accessibilityRole="button">
-      <Palette size={22} color={C.primary} />
-      <View style={{ flex: 1 }}>
-        <Text style={st.linkTitle}>Design & Colors</Text>
-        <Text style={st.small}>Website design and brand colors</Text>
-      </View>
-      <ChevronRight size={20} color={C.faint} />
-    </Pressable>
-  ) : null;
-
-  const [isDeleting, setIsDeleting] = useState(false);
-
-  const handleDeleteAccount = async () => {
-    setIsDeleting(true);
-    try {
-      // DELETE /auth/account (backend auth.controller.ts — also answered at /dealer/auth/account)
-      await api('/auth/account', { method: 'DELETE' });
-      notify(true);
-      Alert.alert('Account Deleted', 'Your account and associated data have been permanently removed.', [
-        {
-          text: 'OK',
-          onPress: () => {
-            void logout();
-          },
-        },
-      ]);
-    } catch (e: unknown) {
-      notify(false);
-      const msg = (e as Error)?.message || 'Unable to delete account. Please contact support.';
-      Alert.alert('Could Not Delete Account', msg);
-    } finally {
-      setIsDeleting(false);
-    }
-  };
-
-  const confirmDeleteAccount = () =>
-    Alert.alert(
-      'Delete Account & Dealership?',
-      'This will permanently delete your user account, dealership profile, and associated inventory. This action cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete Permanently',
-          style: 'destructive',
-          onPress: () => void handleDeleteAccount(),
-        },
-      ]
-    );
-
-  const appInfo = (
-    <Card>
-      <SectionTitle>App info</SectionTitle>
-      <View style={st.kv}>
-        <Text style={st.k}>Signed in as</Text>
-        <Text style={st.v}>{me?.user.name || me?.user.login}{isOwner ? ' (Platform Admin)' : ''}</Text>
-      </View>
-      <View style={st.kv}>
-        <Text style={st.k}>Dealership</Text>
-        <Text style={st.v}>{dealership?.name} · {dealership?.id}</Text>
-      </View>
-      <View style={[st.kv, { marginBottom: 14 }]}>
-        <Text style={st.k}>App version</Text>
-        <Text style={st.v}>{Constants.expoConfig?.version || '1.0.0'}</Text>
-      </View>
-      <Button title="Logout" variant="danger" icon={<LogOut size={18} color="#FFFFFF" />} onPress={confirmLogout} />
-    </Card>
-  );
-
-  const PRIVACY_POLICY_URL = 'https://appalachiangrowthsolutions.com/privacy-policy';
-
-  const openPrivacyPolicy = async () => {
-    try {
-      const supported = await Linking.canOpenURL(PRIVACY_POLICY_URL).catch(() => false);
-      if (supported) {
-        await Linking.openURL(PRIVACY_POLICY_URL);
-      } else {
-        await Linking.openURL(PRIVACY_POLICY_URL).catch(() => {
-          Alert.alert('Unable to open browser', `Please open this address in your browser:\n\n${PRIVACY_POLICY_URL}`);
-        });
-      }
-    } catch {
-      Alert.alert('Unable to open browser', `Please open this address in your browser:\n\n${PRIVACY_POLICY_URL}`);
-    }
-  };
-
-  const privacyPolicyLink = (
-    <Pressable onPress={openPrivacyPolicy} style={st.link} accessibilityRole="button">
-      <Shield size={22} color={C.primary} />
-      <View style={{ flex: 1 }}>
-        <Text style={st.linkTitle}>Privacy Policy</Text>
-        <Text style={st.small}>How we handle and protect your data</Text>
-      </View>
-      <ExternalLink size={18} color={C.faint} />
-    </Pressable>
-  );
-
-  const dangerZone = (
-    <Card style={{ borderColor: 'rgba(239, 68, 68, 0.3)', borderWidth: 1, marginTop: 14 }}>
-      <SectionTitle>Danger Zone</SectionTitle>
-      <Text style={[st.small, { marginBottom: 12, color: C.muted }]}>
-        Permanently remove your account, active login sessions, and all dealership data.
-      </Text>
-      <Button
-        title="Delete Account"
-        variant="danger"
-        icon={<Trash2 size={18} color="#FFFFFF" />}
-        loading={isDeleting}
-        onPress={confirmDeleteAccount}
-      />
-    </Card>
-  );
-
   if (q.isLoading) return <Loading />;
   if (q.error || !form) {
     const denied = q.error instanceof ApiError && q.error.status === 403;
     if (!denied && q.error) return <ErrorView message={(q.error as Error).message} onRetry={() => void q.refetch()} />;
     return (
       <Screen>
+        <PageHeader title="Business Details" desc="Your dealership's name, contact details, address and hours." />
         {denied ? <Notice tone="warn">Your login does not have the “Business details” permission. Ask your dealership admin.</Notice> : null}
-        {designLink}
-        {privacyPolicyLink}
-        {appInfo}
-        {dangerZone}
+        <Button title="Account & Settings" variant="secondary" onPress={() => go('/account')} />
       </Screen>
     );
   }
@@ -250,10 +128,10 @@ export default function BusinessTab() {
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={90}>
       <Screen refreshing={q.isRefetching} onRefresh={() => void q.refetch()}>
+        <PageHeader title="Business Details" desc="Shown on your website, listings and documents." />
         {!canEdit ? <Notice tone="warn">You can view these details, but your login may not change them.</Notice> : null}
 
-        <Card>
-          <SectionTitle>Dealership logo</SectionTitle>
+        <TitledCard title="Dealership logo">
           <View style={st.logoRow}>
             {form.logo ? (
               <Image source={{ uri: mediaUrl(form.logo) }} style={st.logo} resizeMode="contain" />
@@ -274,10 +152,9 @@ export default function BusinessTab() {
               <Text style={st.small}>PNG with a transparent background works best.</Text>
             </View>
           </View>
-        </Card>
+        </TitledCard>
 
-        <Card>
-          <SectionTitle>Business details</SectionTitle>
+        <TitledCard title="Business details">
           <Field label="Dealership Name" error={errors.name} required>
             <Input value={form.name} onChangeText={(t) => set('name', t)} maxLength={120} invalid={!!errors.name} editable={canEdit} />
           </Field>
@@ -308,10 +185,9 @@ export default function BusinessTab() {
               </Field>
             </View>
           </View>
-        </Card>
+        </TitledCard>
 
-        <Card>
-          <SectionTitle>Vehicle pricing</SectionTitle>
+        <TitledCard title="Vehicle pricing">
           <Field
             label="Default processing fee ($)"
             error={errors.defaultProcessingFee}
@@ -326,23 +202,14 @@ export default function BusinessTab() {
               editable={canEdit}
             />
           </Field>
-        </Card>
+        </TitledCard>
 
-        <Card>
-          <SectionTitle>Business Hours</SectionTitle>
+        <TitledCard title="Business Hours">
           <HoursEditor value={form.hours} onChange={(h) => set('hours', h)} />
           {errors.hours ? <Text style={st.err}>{errors.hours}</Text> : null}
-        </Card>
+        </TitledCard>
 
         <Button title={dirty ? 'Save Changes' : 'Saved'} onPress={submit} loading={save.isPending} disabled={!dirty || !canEdit} style={{ marginBottom: 14 }} />
-
-        {designLink}
-
-        {privacyPolicyLink}
-
-        {appInfo}
-
-        {dangerZone}
       </Screen>
     </KeyboardAvoidingView>
   );

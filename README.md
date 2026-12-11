@@ -4,8 +4,9 @@ Expo (React Native + TypeScript, Expo Router) app for dealers. It talks directly
 (`Dealership-Platform/backend`) — the same API the web Dealership Portal uses. No backend changes are needed.
 
 - **Expo SDK 58** · React Native 0.88 · TypeScript `strict`
-- **API server (default):** `http://5.183.35.10:4000` — taken from `dealer-portal/.env.local` (`NEXT_PUBLIC_API_URL`)
-- **Android package:** `com.dealershipplatform.dealerapp`
+- **API server (default):** `https://api.revixasolutions.com` (`EXPO_PUBLIC_API_URL` in `.env` / `eas.json`)
+- **Android package / iOS bundle ID:** `com.dealershipplatform.dealerapp`
+- **Store builds:** `eas build --profile production` (Android `.aab`, iOS `.ipa`); build numbers are kept by EAS and go up by themselves (`appVersionSource: remote`, `autoIncrement`)
 
 ---
 
@@ -68,13 +69,12 @@ To run a debug build straight on a connected phone / emulator: `npx expo run:and
 
 | Where | What |
 | --- | --- |
-| `.env` → `EXPO_PUBLIC_API_URL` (copy `.env.example`) | used by `npx expo start` and local builds. Without a `.env` the app uses the live server `http://5.183.35.10:4000` |
+| `.env` → `EXPO_PUBLIC_API_URL` (copy `.env.example`) | used by `npx expo start` and local builds. Without a `.env` the app uses the live server `https://api.revixasolutions.com` |
 | `eas.json` → `build.preview.env` / `build.production.env` | used by EAS cloud builds (`.env` is not uploaded) |
 | In the app: **Login › Server settings**, or **Business › App info** | changes it on that phone only; empty = back to the built-in address |
 
-The live API is plain `http://`. Android and iOS block that by default, so `app.json` switches it on
-(`expo-build-properties` → `usesCleartextTraffic`, and `NSAllowsArbitraryLoads` on iOS). Once the API has an
-`https://` address, change `EXPO_PUBLIC_API_URL` and remove those two settings.
+The live API is `https://`. Plain `http://` is blocked in store builds (iOS `NSAllowsArbitraryLoads: false`, Android
+cleartext off), except `localhost` for development. An address typed in the app without `http(s)://` is treated as `https://`.
 
 ---
 
@@ -121,9 +121,15 @@ The dealership is inside a dealer's token. Platform owners pick one with the `X-
 - **AI search** (Inventory, and the "Ask AI" box on Home): one word, a VIN or a stock number is a normal search while you type.
   Two or more words, or the **AI** switch, send the question to the AI when you press Search. The server returns the matching
   vehicles and one sentence — it has no structured filters (color / price range) to show.
-- **Adding a vehicle** works like the Peerless portal's Add a vehicle chooser: **Add Manually** (Decode VIN + the full
-  form, `POST /dealer/vehicles`), **Add with AI** (Photos & VIN: the VIN is looked up as soon as 17 characters are typed,
-  AI reads the photos — `POST /dealer/ai/analyze`) and **Add with Video**. The walkaround video is uploaded to the server
+- **Navigation** is the same as the Peerless web Dealer Portal on a phone (`src/components/DealerShell.tsx`): a white top
+  bar (☰ · dealership name · green +) and a dark slide-out sidebar with the portal's menu (Home · Inventory · Leads &
+  Inquiries · Themes & Designs · Marketing → CarGurus / Facebook Marketplace · Deals & Bill of Sale · Business Details ·
+  Account & Settings) and the account menu at the bottom. No bottom tab bar, no subscription / billing links.
+- **Adding a vehicle** is ONE screen (`vehicle/ai.tsx`, like the portal's `/dealer/inventory/ai`): the "AI Smart Input ·
+  Quick Fill" card (Record / Upload walkaround video, Take / Upload photos, or the VIN + Decode VIN — `POST /dealer/vehicles`
+  on save; the VIN is also looked up as soon as 17 characters are typed, AI reads photos with `POST /dealer/ai/analyze`),
+  then "Only You Can Answer These" (price, mileage, stock number, history, title status, dealer notes) and the full form,
+  all on the same page. The walkaround video is uploaded to the server
   (`POST /dealer/ai/walkaround`): FFmpeg + AI pick the photos, read the VIN sticker and odometer and the dealer's voice, once
   per video, the same stored photos as on the web. Only when the server can't (older backend / no FFmpeg) does the phone
   take still pictures itself (`POST /dealer/ai/analyze-video`, `POST /dealer/ai/read-closeups`).
@@ -167,16 +173,17 @@ app/                      screens (Expo Router)
   deals/index.tsx         Deals / Bill of Sale
   deals/new.tsx           Sell car (choose the vehicle, buyer, price)
   deals/[id].tsx          one deal: forms (PDF), edit, complete, delete
-  vehicle/new.tsx         Add Manually
-  (tabs)/cargurus.tsx     (opened from Home; not in the tab bar)
-  (tabs)/facebook.tsx
-  (tabs)/settings.tsx     Business details + app info + logout
-  vehicle/add.tsx         Add a vehicle: Add Manually, Add with AI or Add with Video
-  vehicle/ai.tsx          Add with AI (Photos & VIN) / Add with Video (walkaround video) + the full form
-  vehicle/new.tsx         old link: redirects to Add with AI
+  (tabs)/_layout.tsx      main pages: web-style top bar, no bottom tab bar (the sidebar moves between them)
+  (tabs)/cargurus.tsx     CarGurus (sidebar: Marketing)
+  (tabs)/facebook.tsx     Facebook Marketplace (sidebar: Marketing)
+  (tabs)/settings.tsx     Business Details
+  (tabs)/account.tsx      Account & Settings: website, help, privacy policy, sign out, delete account
+  vehicle/ai.tsx          Add Vehicle: AI Smart Input (video / photos / Decode VIN) + the full form, one screen
+  vehicle/add.tsx         old link: redirects to Add Vehicle
+  vehicle/new.tsx         old link: redirects to Add Vehicle
   design.tsx              Design & colors
   vehicle/[id].tsx        Vehicle details & quick actions
   vehicle/edit/[id].tsx   Edit vehicle
 src/lib/                  api client, session, config, types, validation
-src/components/           UI kit, VehicleForm, PhotoManager, HoursEditor
+src/components/           DealerShell (sidebar drawer + top bars), UI kit, VehicleForm, PhotoManager, HoursEditor
 ```

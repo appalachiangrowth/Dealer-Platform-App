@@ -25,7 +25,7 @@ import { Button, Cell, Field, Grid, Input, Notice, Select, notify, s as ui, tap 
  *    Works with AI switched off too: Decode VIN and the form still work.
  *  · "Only you can answer these" (price and history, never filled in by AI)
  *  · as soon as the VIN is decoded, or AI has read the video, the "X fields decoded" card (field names only) and the
- *    full vehicle form open below, already filled in; every value is tagged VIN / AI / You / Needs you and can be changed.
+ *    full vehicle form open below, already filled in; every value is tagged VIN / AI / You / Required and can be changed.
  *    Values the dealer changed are kept when AI finishes later.
  *  · Save as draft / Publish uploads the photos (POST /dealer/media) and saves the vehicle (POST /dealer/vehicles).
  */
@@ -100,7 +100,7 @@ SECTIONS.forEach((s) =>
 /** source chip next to a label: [background, text color, text] */
 const SRC_CHIP: Record<string, [string, string, string]> = {
   vin: ['#DBEAFE', '#1D4ED8', 'VIN'], ai: ['#EDE9FE', '#5B3FD6', '✨ AI'], unsure: ['#FEF3C7', '#92400E', '✨ Check'],
-  you: ['#DCFCE7', '#15803D', 'You'], auto: ['#F1F5F9', '#475569', 'Auto'], miss: ['#FEE2E2', '#B91C1C', 'Needs you'],
+  you: ['#DCFCE7', '#15803D', 'You'], auto: ['#F1F5F9', '#475569', 'Auto'], miss: ['#FEE2E2', '#B91C1C', 'Required'],
 };
 /** where a value came from, for the "decoded" summary */
 const FEE_NOTE = 'Your default processing fee from Business details. Change it here for this vehicle only.';

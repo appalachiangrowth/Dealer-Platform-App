@@ -4,14 +4,14 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowUpDown, Check, ChevronDown, Facebook, FileSignature, ImageIcon, MoreHorizontal, Pencil, Plus, Search, Send, Sparkles, Star, Trash2, X,
+  ArrowUpDown, Check, ChevronDown, Facebook, FileSignature, ImageOff, MoreHorizontal, Pencil, Plus, Search, Send, Sparkles, Star, Trash2, X,
 } from 'lucide-react-native';
 import { api, mediaUrl } from '../../src/lib/api';
 import { C, R, SHADOW } from '../../src/lib/theme';
 import { cover, money, vehicleName } from '../../src/lib/format';
 import type { AiCommand, Vehicle, VehicleList, VehicleStatus } from '../../src/lib/types';
 import { looksLikeQuestion } from '../../src/lib/search';
-import { Badge, Button, Empty, ErrorView, Loading, Notice, notify, tap } from '../../src/components/ui';
+import { Badge, Button, Empty, ErrorView, Loading, Notice, StatusBadge, notify, tap } from '../../src/components/ui';
 import { useShell } from '../../src/components/DealerShell';
 
 /**
@@ -20,8 +20,8 @@ import { useShell } from '../../src/components/DealerShell';
  *  · status filter (All · For sale · Drafts · Sold) and the CarGurus filter (All inventory · CarGurus ready ·
  *    CarGurus: details missing — only when CarGurus is switched on), the search box and "Sort: Newest First"
  *    (the same 9 orders; the server sorts the whole inventory)
- *  · compact rows: small photo, "Year Make Model Trim", "Stock #D060 · Truck · White · 20 photos", the website status,
- *    CarGurus and Facebook, the price; ⋯ opens the row actions of the web table (Edit, Facebook, Feature, Mark sold /
+ *  · vehicle cards: photo on the left, "Year Make Model Trim", the price, "Stock #D060 · Truck · White · 20 photos", the
+ *    website status, CarGurus and Facebook badges; ⋯ opens the row actions of the web table (Edit, Facebook, Feature, Mark sold /
  *    Publish, Sell, Delete)
  *  · AI search ("Ask AI") as before
  */
@@ -40,13 +40,6 @@ const SORT_OPTIONS: [string, string][] = [
   ['price_asc', 'Price: Low to High'],
   ['price_desc', 'Price: High to Low'],
 ];
-/** website status pill: [label, background, text, ring] (web WEBSITE colors) */
-const WEBSITE: Record<string, [string, string, string, string]> = {
-  PUBLISHED: ['For sale', '#ECFDF5', '#047857', '#A7F3D0'],
-  DRAFT: ['Draft', '#F1F5F9', '#475569', '#E2E8F0'],
-  SOLD: ['Sold', '#EFF6FF', '#1D4ED8', '#BFDBFE'],
-};
-
 function useDebounced<T>(value: T, ms: number): T {
   const [v, setV] = useState(value);
   useEffect(() => {
@@ -64,68 +57,59 @@ function metaLine(v: Vehicle): { text: string; noPhotos: boolean } {
   return { text: parts.join(' · '), noPhotos: !n };
 }
 
-function Pill({ label, bg, fg, ring, dot }: { label: string; bg: string; fg: string; ring: string; dot?: string }) {
-  return (
-    <View style={[st.pill, { backgroundColor: bg, borderColor: ring }]}>
-      {dot ? <View style={[st.pillDot, { backgroundColor: dot }]} /> : null}
-      <Text style={[st.pillText, { color: fg }]} numberOfLines={1}>{label}</Text>
-    </View>
-  );
-}
-
-function VehicleRow({ v, cgOn, first, last, onPress, onMore }: { v: Vehicle; cgOn: boolean; first: boolean; last: boolean; onPress: () => void; onMore: () => void }) {
+/** The vehicle card: photo on the left, name, bold price, "Stock #D060 · Truck · White · 20 photos", the badges and ⋯ */
+function VehicleCard({ v, onPress, onMore }: { v: Vehicle; onPress: () => void; onMore: () => void }) {
   const img = cover(v);
   const meta = metaLine(v);
-  const [stLabel, stBg, stFg, stRing] = WEBSITE[v.status] || WEBSITE.DRAFT;
-  const issues = v.cargurus ? v.cargurus.issues.length : -1;
+  const cgIssues = v.cargurus ? v.cargurus.issues.length : -1;
   return (
     <Pressable
       onPress={() => {
         tap();
         onPress();
       }}
-      style={({ pressed }) => [st.row, first && st.rowFirst, last && st.rowLast, pressed && { backgroundColor: '#F8FAFC' }]}
+      style={({ pressed }) => [st.card, pressed && { opacity: 0.85 }]}
     >
-      <View style={st.thumb}>{img ? <Image source={{ uri: mediaUrl(img) }} style={st.thumbImg} resizeMode="cover" /> : <ImageIcon size={18} color={C.faint} />}</View>
-      <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={st.name} numberOfLines={1}>{vehicleName(v) || 'Vehicle'}</Text>
+      {img ? (
+        <Image source={{ uri: mediaUrl(img) }} style={st.thumb} resizeMode="cover" />
+      ) : (
+        <View style={[st.thumb, st.noThumb]}>
+          <ImageOff size={22} color={C.faint} />
+        </View>
+      )}
+      <View style={st.body}>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
+          <Text style={st.name} numberOfLines={2}>{vehicleName(v) || 'Vehicle'}</Text>
+          <Pressable
+            onPress={() => {
+              tap();
+              onMore();
+            }}
+            hitSlop={8}
+            style={st.more}
+            accessibilityRole="button"
+            accessibilityLabel={`Actions for ${vehicleName(v)}`}
+          >
+            <MoreHorizontal size={18} color={C.muted} />
+          </Pressable>
+        </View>
+        <Text style={st.price}>{money(v.price)}</Text>
         <Text style={st.meta} numberOfLines={2}>
           {meta.text}
           {meta.text && meta.noPhotos ? ' · ' : ''}
           {meta.noPhotos ? <Text style={{ color: '#D97706', fontWeight: '600' }}>no photos</Text> : null}
         </Text>
-        <View style={st.pills}>
-          <Pill label={stLabel} bg={stBg} fg={stFg} ring={stRing} />
-          {cgOn ? (
-            issues === 0 ? (
-              <Pill label="CarGurus ready" bg="#ECFDF5" fg="#047857" ring="#A7F3D0" dot="#10B981" />
-            ) : issues > 0 ? (
-              <Pill label={`CarGurus · ${issues} missing`} bg="#FFFBEB" fg="#92400E" ring="#FDE68A" dot="#F59E0B" />
-            ) : (
-              <Text style={st.notCg}>Not on CarGurus</Text>
-            )
-          ) : null}
+        <View style={st.badges}>
+          <StatusBadge status={v.status} />
+          {cgIssues === 0 ? <Badge label="On CarGurus" tone="ok" /> : cgIssues > 0 ? <Badge label={`CarGurus: ${cgIssues} to fix`} tone="warn" /> : null}
           {v.status === 'PUBLISHED' && v.syndicateFacebook !== false ? (
             <View style={st.fb}>
-              <Facebook size={11} color={C.fb} />
+              <Facebook size={13} color={C.fb} />
             </View>
           ) : null}
-          {v.featured ? <Star size={14} color="#FBBF24" fill="#FBBF24" /> : null}
-          <Text style={st.price}>{money(v.price)}</Text>
+          {v.featured ? <Star size={15} color="#FBBF24" fill="#FBBF24" /> : null}
         </View>
       </View>
-      <Pressable
-        onPress={() => {
-          tap();
-          onMore();
-        }}
-        hitSlop={8}
-        style={st.more}
-        accessibilityRole="button"
-        accessibilityLabel={`Actions for ${vehicleName(v)}`}
-      >
-        <MoreHorizontal size={18} color={C.muted} />
-      </Pressable>
     </Pressable>
   );
 }
@@ -518,8 +502,8 @@ export default function Inventory() {
       <FlatList
         data={data}
         keyExtractor={(x) => x.id}
-        renderItem={({ item, index }) => (
-          <VehicleRow v={item} cgOn={cgOn} first={index === 0} last={index === data.length - 1} onPress={() => open(item)} onMore={() => setRowMenu(item)} />
+        renderItem={({ item }) => (
+          <VehicleCard v={item} onPress={() => open(item)} onMore={() => setRowMenu(item)} />
         )}
         ListHeaderComponent={header}
         ListEmptyComponent={empty}
@@ -639,22 +623,16 @@ const st = StyleSheet.create({
   aiReply: { fontSize: 15, fontWeight: '600', color: C.ink, lineHeight: 21 },
   aiChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
   aiNote: { fontSize: 13, color: C.warn, marginTop: 8, lineHeight: 18 },
-  // the rows sit in one white rounded box with lines between them, like the web table
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#FFFFFF', borderLeftWidth: 1, borderRightWidth: 1, borderBottomWidth: 1, borderColor: '#E2E8F0', paddingVertical: 12, paddingLeft: 12, paddingRight: 6 },
-  rowFirst: { borderTopWidth: 1, borderTopLeftRadius: R.lg, borderTopRightRadius: R.lg },
-  rowLast: { borderBottomLeftRadius: R.lg, borderBottomRightRadius: R.lg, ...SHADOW },
-  thumb: { width: 64, height: 44, borderRadius: 6, backgroundColor: '#F1F5F9', overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
-  thumbImg: { width: '100%', height: '100%' },
-  name: { fontSize: 14, fontWeight: '700', color: C.ink },
-  price: { marginLeft: 'auto', fontSize: 14, fontWeight: '700', color: C.ink },
-  meta: { fontSize: 12, color: C.muted, marginTop: 2 },
-  pills: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 6 },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 999, borderWidth: 1, paddingHorizontal: 8, paddingVertical: 2 },
-  pillDot: { width: 6, height: 6, borderRadius: 3 },
-  pillText: { fontSize: 11, fontWeight: '700' },
-  notCg: { fontSize: 11, fontWeight: '600', color: C.faint },
-  fb: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#E7F0FE', alignItems: 'center', justifyContent: 'center' },
-  more: { width: 34, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: R.sm },
+  card: { flexDirection: 'row', backgroundColor: C.card, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, marginBottom: 12, overflow: 'hidden', ...SHADOW },
+  thumb: { width: 118, minHeight: 112, backgroundColor: '#E2E8F0' },
+  noThumb: { alignItems: 'center', justifyContent: 'center' },
+  body: { flex: 1, paddingVertical: 12, paddingLeft: 12, paddingRight: 8 },
+  name: { flex: 1, fontSize: 15, fontWeight: '600', color: C.ink },
+  price: { fontSize: 17, fontWeight: '800', color: C.ink, marginTop: 3 },
+  meta: { fontSize: 13, color: C.muted, marginTop: 2 },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 8 },
+  fb: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#E7F0FE', alignItems: 'center', justifyContent: 'center' },
+  more: { width: 28, height: 24, alignItems: 'center', justifyContent: 'center', marginTop: -2 },
   emptyBox: { backgroundColor: '#FFFFFF', borderRadius: R.lg, borderWidth: 1, borderColor: '#E2E8F0', ...SHADOW },
   moreText: { textAlign: 'center', color: C.muted, fontSize: 13, paddingVertical: 14 },
   sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '80%', backgroundColor: '#FFFFFF', borderTopLeftRadius: 16, borderTopRightRadius: 16 },

@@ -1,10 +1,16 @@
 import React from 'react';
-import { Redirect } from 'expo-router';
+import { Text } from 'react-native';
+import { AddVehicleOptions, useGo } from '../../src/components/DealerShell';
+import { PageHeader, Screen } from '../../src/components/ui';
 
-/**
- * Old "Add a vehicle" chooser (Add Manually / Add with AI / Add with Video). There is now ONE Add Vehicle screen,
- * like the web portal's /dealer/inventory/ai: links and bookmarks to this address open it.
- */
+/** "Add a vehicle" as a page (old links): the same two choices as the sheet — Add with AI or Add Manually. */
 export default function AddVehicle() {
-  return <Redirect href="/vehicle/ai" />;
+  const go = useGo();
+  return (
+    <Screen>
+      <PageHeader title="Add a vehicle" desc="Choose how you want to start." />
+      <AddVehicleOptions onPick={(path) => go(path)} />
+      <Text style={{ fontSize: 12, color: '#64748B', marginTop: 14, lineHeight: 18 }}>You can switch between the two at the top of the next screen.</Text>
+    </Screen>
+  );
 }

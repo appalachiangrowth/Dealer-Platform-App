@@ -59,10 +59,12 @@ export default function RootLayout() {
               <Stack.Screen name="login" options={{ headerShown: false }} />
               <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
               {/* one "Add Vehicle" screen (like /dealer/inventory/ai): add / new only forward to it */}
-              <Stack.Screen name="vehicle/ai" options={{ title: 'Add Vehicle' }} />
-              <Stack.Screen name="vehicle/add" options={{ title: 'Add Vehicle' }} />
-              <Stack.Screen name="vehicle/new" options={{ title: 'Add Vehicle' }} />
-              <Stack.Screen name="design" options={{ title: 'Design & Colors' }} />
+              <Stack.Screen name="vehicle/ai" options={{ title: 'Add with AI' }} />
+              <Stack.Screen name="vehicle/add" options={{ title: 'Add a vehicle' }} />
+              <Stack.Screen name="vehicle/new" options={{ title: 'Add Manually' }} />
+              <Stack.Screen name="design" options={{ title: 'Themes & Designs' }} />
+              <Stack.Screen name="design/pages" options={{ title: 'Add Pages' }} />
+              <Stack.Screen name="design/custom" options={{ title: 'Custom Design / Theme' }} />
               <Stack.Screen name="vehicle/[id]" options={{ title: 'Vehicle' }} />
               <Stack.Screen name="vehicle/edit/[id]" options={{ title: 'Edit Vehicle' }} />
               <Stack.Screen name="lead/[id]" options={{ title: 'Inquiry' }} />

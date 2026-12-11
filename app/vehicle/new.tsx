@@ -1,10 +1,11 @@
 import React from 'react';
-import { Redirect } from 'expo-router';
+import { AddVehicleScreen } from '../../src/screens/AddVehicle';
 
 /**
- * Old "Add Manually" screen. Adding by hand is part of the one Add Vehicle screen now (Decode VIN + the full form,
- * like the web portal's /dealer/inventory/new → /dealer/inventory/ai): links to this address open it.
+ * Add Manually — the web portal's /dealer/inventory/new (= /dealer/inventory/ai?mode=manual): VIN + Decode VIN, photos
+ * (not read by AI) and the full form, open right away. Same form, Default processing fee, Vehicle type list and
+ * dealership description as Add with AI.
  */
-export default function NewVehicle() {
-  return <Redirect href="/vehicle/ai" />;
+export default function AddManually() {
+  return <AddVehicleScreen manual />;
 }

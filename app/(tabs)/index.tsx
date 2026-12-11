@@ -9,7 +9,7 @@ import { C, R, SHADOW } from '../../src/lib/theme';
 import type { CgMonitor, Dashboard, FbQuickConfig } from '../../src/lib/types';
 import { ago, money, vehicleName } from '../../src/lib/format';
 import { Button, Notice, Screen, tap } from '../../src/components/ui';
-import { ADD_VEHICLE_PATH, siteUrlOf, useGo } from '../../src/components/DealerShell';
+import { siteUrlOf, useGo, useShell } from '../../src/components/DealerShell';
 
 /**
  * Home — the web portal's Overview (dealer-portal/app/dealer/page.tsx) on a phone: greeting, View website / Add vehicle,
@@ -22,7 +22,7 @@ const STEP_DEFAULTS = [
   { id: 'design', label: 'Website design', desc: 'The theme your website uses', path: '/design' },
   { id: 'content', label: 'Website text', desc: 'Headlines, your story and reviews', path: '' },
   { id: 'leads', label: 'Inquiry email', desc: 'Where customer messages are sent', path: '/leads' },
-  { id: 'vehicle', label: 'First vehicle', desc: 'At least one vehicle published', path: ADD_VEHICLE_PATH },
+  { id: 'vehicle', label: 'First vehicle', desc: 'At least one vehicle published', path: '/vehicle/add' },
 ];
 const PILL: Record<string, [string, string]> = {
   PUBLISHED: ['#E8F7EE', '#15803D'], DRAFT: ['#F1F5F9', '#526077'], SOLD: ['#EAF1FF', '#1D4ED8'],
@@ -79,6 +79,7 @@ function CardHeader({ title, link, onLink }: { title: string; link?: string; onL
 export default function Home() {
   const router = useRouter();
   const go = useGo();
+  const { openAddVehicle } = useShell();
   const { me, can } = useSession();
   const [ask, setAsk] = useState('');
   const [showSteps, setShowSteps] = useState(false);
@@ -172,7 +173,7 @@ export default function Home() {
       <Text style={st.lead}>Here’s what’s happening at {me?.tenant?.name || 'your dealership'} today.</Text>
       <View style={st.actions}>
         {site ? <Button title="View website" variant="secondary" icon={<ExternalLink size={16} color={C.text} />} onPress={() => void Linking.openURL(site).catch(() => undefined)} style={{ flex: 1 }} /> : null}
-        {canInv ? <Button title="Add vehicle" icon={<Plus size={16} color="#FFFFFF" />} onPress={() => go(ADD_VEHICLE_PATH)} style={{ flex: 1, backgroundColor: C.blue }} /> : null}
+        {canInv ? <Button title="Add vehicle" icon={<Plus size={16} color="#FFFFFF" />} onPress={openAddVehicle} style={{ flex: 1, backgroundColor: C.blue }} /> : null}
       </View>
 
       {/* the "Just tell it" AI command bar of the web header */}
@@ -277,7 +278,7 @@ export default function Home() {
           {!(d.recentVehicles || []).length ? (
             <View style={{ alignItems: 'center', gap: 12, paddingVertical: 28, paddingHorizontal: 16 }}>
               <Text style={st.muted}>No vehicles yet.</Text>
-              <Button title="Add your first vehicle" icon={<Plus size={16} color="#FFFFFF" />} onPress={() => go(ADD_VEHICLE_PATH)} style={{ backgroundColor: C.blue }} />
+              <Button title="Add your first vehicle" icon={<Plus size={16} color="#FFFFFF" />} onPress={openAddVehicle} style={{ backgroundColor: C.blue }} />
             </View>
           ) : (
             <View style={{ padding: 6 }}>

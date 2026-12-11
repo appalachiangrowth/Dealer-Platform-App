@@ -5,13 +5,16 @@ import { Check, Lock, RotateCcw } from 'lucide-react-native';
 import { api, ApiError, mediaUrl } from '../src/lib/api';
 import { C, R } from '../src/lib/theme';
 import { Badge, Button, Card, ErrorView, Input, Loading, Notice, Screen, SectionTitle, notify, tap } from '../src/components/ui';
+import { DesignSubNav } from '../src/screens/DesignRequests';
 
 /**
  * Design & colors — the same endpoints as dealer-portal/app/dealer/design/page.tsx (permission "design"):
  *   GET  /dealer/design            → { current, colors: { slots, values }, catalog, paymentInstructions }
  *   POST /dealer/design/activate   { themeId }           → the same answer as GET
  *   PUT  /dealer/design/colors     { colors: { [slot.key]: '#RRGGBB' } } → the same answer as GET
- *   POST /dealer/design/request    { themeId, note }     (ask the platform to unlock a paid design)
+ * Designs that are not unlocked for the dealership are shown as locked, without prices or payment requests (App Store /
+ * Play Store rules: nothing is bought in the app); the platform team unlocks them.
+ * Sub-pages: Add Pages (/design/pages) and Add Custom Design / Theme (/design/custom), like the web.
  * The color boxes are the active design's own "color slots" — each design defines its own list.
  */
 type Slot = { key: string; label: string; default: string; hint: string };
@@ -74,21 +77,12 @@ export default function Design() {
     onSuccess: (r) => done(r, 'Colors saved — your website is updated'),
     onError: fail('Colors not saved'),
   });
-  const request = useMutation({
-    mutationFn: (themeId: string) => api<unknown>('/dealer/design/request', { method: 'POST', body: { themeId, note: 'Requested from the mobile app' } }),
-    onSuccess: () => {
-      notify(true);
-      void q.refetch();
-      Alert.alert('Request sent', 'The platform team will contact you to complete the payment. The design is unlocked as soon as it is confirmed.');
-    },
-    onError: fail('Request not sent'),
-  });
-
   if (q.isLoading) return <Loading />;
   if (q.error || !data) {
     if (q.error instanceof ApiError && q.error.status === 403) {
       return (
         <Screen>
+          <DesignSubNav />
           <Notice tone="warn">Your login does not have the “Design & colors” permission. Ask your dealership admin.</Notice>
         </Screen>
       );
@@ -127,15 +121,13 @@ export default function Design() {
       { text: 'Cancel', style: 'cancel' },
       { text: 'Use this design', onPress: () => activate.mutate(t.id) },
     ]);
-  const confirmRequest = (t: Theme) =>
-    Alert.alert(`Unlock ${t.name} · ${t.access.label}`, data.paymentInstructions || 'Your request goes to the platform team, who complete the payment with you.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Send request', onPress: () => request.mutate(t.id) },
-    ]);
-
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={90}>
       <Screen refreshing={q.isRefetching} onRefresh={() => void q.refetch()}>
+        <DesignSubNav />
+        <Text style={st.eyebrow}>Themes & Designs</Text>
+        <Text style={st.h1}>Design & colors</Text>
+        <Text style={[st.small, { marginBottom: 16, fontSize: 14, lineHeight: 20 }]}>Choose your website design and brand colors. Changes go live on your website straight away.</Text>
         {/* live preview */}
         <View style={st.preview}>
           <View style={[st.pvHead, { backgroundColor: head }]}>
@@ -242,7 +234,7 @@ export default function Design() {
             ) : t.access.paid && !t.access.unlocked ? (
               <View style={[st.activeTag, { backgroundColor: 'rgba(15,23,42,0.85)' }]}>
                 <Lock size={12} color="#FFFFFF" />
-                <Text style={st.activeText}>{t.access.label}</Text>
+                <Text style={st.activeText}>Locked</Text>
               </View>
             ) : null}
             <View style={{ padding: 14 }}>
@@ -257,9 +249,9 @@ export default function Design() {
                 ) : t.access.allowed ? (
                   <Button small title="Use this design" onPress={() => confirmUse(t)} loading={activate.isPending && activate.variables === t.id} />
                 ) : t.access.requested ? (
-                  <Badge label="Requested — waiting for confirmation" tone="warn" />
+                  <Badge label="Requested — waiting for the platform team" tone="warn" />
                 ) : (
-                  <Button small variant="secondary" title={`Unlock · ${t.access.label}`} icon={<Lock size={15} color={C.ink} />} onPress={() => confirmRequest(t)} loading={request.isPending && request.variables === t.id} />
+                  <Text style={st.small}>This design is not unlocked for your dealership. Contact your platform team to use it.</Text>
                 )}
               </View>
             </View>
@@ -271,6 +263,8 @@ export default function Design() {
 }
 
 const st = StyleSheet.create({
+  eyebrow: { fontSize: 12, fontWeight: '700', color: C.primary, textTransform: 'uppercase', letterSpacing: 0.8 },
+  h1: { fontSize: 24, fontWeight: '800', color: C.ink, letterSpacing: -0.4, marginTop: 2, marginBottom: 4 },
   small: { fontSize: 13, color: C.muted, lineHeight: 18 },
   err: { fontSize: 12, color: C.bad, marginTop: 4 },
   preview: { borderRadius: R.lg, overflow: 'hidden', borderWidth: 1, borderColor: C.line, backgroundColor: '#FFFFFF', marginBottom: 14 },

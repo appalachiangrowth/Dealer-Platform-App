@@ -6,7 +6,7 @@ import { usePathname, useRouter, type Href } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useQuery } from '@tanstack/react-query';
 import {
-  Car, Check, ChevronDown, ChevronLeft, ChevronsUpDown, ExternalLink, FileSignature, House, LogOut, Mail, Megaphone, Menu, Palette, Plus, Settings, Store, X,
+  ArrowRight, Camera, Car, Check, ChevronDown, ChevronLeft, ChevronsUpDown, ExternalLink, FileSignature, House, Keyboard, LogOut, Mail, Megaphone, Menu, Palette, Plus, Settings, Sparkles, Store, Video, X,
 } from 'lucide-react-native';
 import { api, mediaUrl } from '../lib/api';
 import { useSession } from '../lib/session';
@@ -25,8 +25,8 @@ import { tap } from './ui';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) UIManager.setLayoutAnimationEnabledExperimental(true);
 
-type Ctx = { openMenu: () => void; closeMenu: () => void };
-const ShellCtx = createContext<Ctx>({ openMenu: () => undefined, closeMenu: () => undefined });
+type Ctx = { openMenu: () => void; closeMenu: () => void; /** the "Add a vehicle" choice: Add with AI or Add Manually */ openAddVehicle: () => void };
+const ShellCtx = createContext<Ctx>({ openMenu: () => undefined, closeMenu: () => undefined, openAddVehicle: () => undefined });
 export const useShell = () => useContext(ShellCtx);
 
 /** Tab screens (switched without stacking) vs. pages opened on top of them */
@@ -44,7 +44,9 @@ const TAB_HREF: Record<string, Href> = {
 type SubItem = { path: string; label: string; feature?: string; perm?: string[] };
 type Item = { path: string; label: string; icon: React.ComponentType<{ size?: number; color?: string; strokeWidth?: number }>; perm: string[]; feature?: string; badge?: number; done?: boolean; sub?: SubItem[]; group?: boolean };
 
-export const ADD_VEHICLE_PATH = '/vehicle/ai';
+/** Add with AI (AI Smart Input + form) and Add Manually (VIN + form), like the web's /dealer/inventory/ai and ?mode=manual */
+export const ADD_AI_PATH = '/vehicle/ai';
+export const ADD_MANUAL_PATH = '/vehicle/new';
 
 /** go to a page from anywhere: tab pages switch tabs (closing pages opened on top); other pages open on top */
 export function useGo() {
@@ -74,17 +76,34 @@ export const siteUrlOf = (t: { siteUrl?: string; domains?: string[] } | null | u
 
 export function ShellProvider({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
-  const value = useMemo<Ctx>(() => ({ openMenu: () => setOpen(true), closeMenu: () => setOpen(false) }), []);
+  const [addOpen, setAddOpen] = useState(false);
+  const value = useMemo<Ctx>(
+    () => ({
+      openMenu: () => setOpen(true),
+      closeMenu: () => setOpen(false),
+      openAddVehicle: () => setAddOpen(true),
+    }),
+    [],
+  );
   return (
     <ShellCtx.Provider value={value}>
       {children}
-      <NavDrawer open={open} onClose={() => setOpen(false)} />
+      <NavDrawer
+        open={open}
+        onClose={() => setOpen(false)}
+        onAddVehicle={() => {
+          setOpen(false);
+          // after the sidebar has slid away
+          setTimeout(() => setAddOpen(true), 260);
+        }}
+      />
+      <AddVehicleSheet open={addOpen} onClose={() => setAddOpen(false)} />
     </ShellCtx.Provider>
   );
 }
 
 /* ================================ sidebar drawer ================================ */
-function NavDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+function NavDrawer({ open, onClose, onAddVehicle }: { open: boolean; onClose: () => void; onAddVehicle: () => void }) {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   // phones: like the web drawer (w-72, max 82vw)
@@ -116,7 +135,7 @@ function NavDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close menu" />
       </Animated.View>
       <Animated.View style={[st.drawer, { width: W, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 12, transform: [{ translateX: x }] }]}>
-        <Sidebar onClose={onClose} />
+        <Sidebar onClose={onClose} onAddVehicle={onAddVehicle} />
       </Animated.View>
       <Animated.View style={{ position: 'absolute', top: insets.top + 14, left: W + 10, opacity: fade }}>
         <Pressable onPress={onClose} hitSlop={12} accessibilityRole="button" accessibilityLabel="Close menu">
@@ -127,7 +146,7 @@ function NavDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   );
 }
 
-function Sidebar({ onClose }: { onClose: () => void }) {
+function Sidebar({ onClose, onAddVehicle }: { onClose: () => void; onAddVehicle: () => void }) {
   const { me, dealership, can, isOwner, logout } = useSession();
   const pathname = usePathname();
   const go = useGo();
@@ -156,10 +175,24 @@ function Sidebar({ onClose }: { onClose: () => void }) {
         icon: Car,
         perm: ['inventory'],
         badge: dash.data?.vehicles.published,
-        sub: [{ path: ADD_VEHICLE_PATH, label: 'Add Vehicle (AI & VIN decoder)' }],
+        sub: [
+          { path: ADD_AI_PATH, label: 'Add with AI (video, photos & VIN)' },
+          { path: ADD_MANUAL_PATH, label: 'Add Manually (VIN decoder)' },
+        ],
       },
       { path: '/leads', label: 'Leads & Inquiries', icon: Mail, perm: ['leads'], badge: dash.data?.leads.unread },
-      { path: '/design', label: 'Themes & Designs', icon: Palette, perm: ['design'], group: true, sub: [{ path: '/design', label: 'Design & Colors' }] },
+      {
+        path: '/design',
+        label: 'Themes & Designs',
+        icon: Palette,
+        perm: ['design'],
+        group: true,
+        sub: [
+          { path: '/design', label: 'Design & Colors' },
+          { path: '/design/pages', label: 'Add Pages' },
+          { path: '/design/custom', label: 'Add Custom Design / Theme' },
+        ],
+      },
       {
         path: '/marketing',
         label: 'Marketing',
@@ -224,7 +257,14 @@ function Sidebar({ onClose }: { onClose: () => void }) {
       </View>
 
       {can('inventory') ? (
-        <Pressable onPress={() => nav(ADD_VEHICLE_PATH)} style={({ pressed }) => [st.add, pressed && { opacity: 0.85 }]} accessibilityRole="button">
+        <Pressable
+          onPress={() => {
+            tap();
+            onAddVehicle();
+          }}
+          style={({ pressed }) => [st.add, pressed && { opacity: 0.85 }]}
+          accessibilityRole="button"
+        >
           <Plus size={18} color="#FFFFFF" />
           <Text style={st.addText}>Add vehicle</Text>
         </Pressable>
@@ -359,13 +399,98 @@ function Sidebar({ onClose }: { onClose: () => void }) {
   );
 }
 
+/* ================================ "Add a vehicle" choice ================================ */
+/**
+ * The two ways to add a vehicle, with the web portal's wording (dealer-portal/components/AddVehicleChooser.tsx).
+ * Shown as a bottom sheet from every "+ Add vehicle" button, and as a page at /vehicle/add.
+ */
+export function AddVehicleOptions({ onPick }: { onPick: (path: string) => void }) {
+  return (
+    <View style={{ gap: 12 }}>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => {
+          tap();
+          onPick(ADD_AI_PATH);
+        }}
+        style={({ pressed }) => [st.opt, { borderColor: '#C4B5FD', backgroundColor: '#F7F5FF' }, pressed && { borderColor: '#7C3AED' }]}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={[st.optIcon, { backgroundColor: '#7C3AED' }]}>
+            <Sparkles size={20} color="#FFFFFF" />
+          </View>
+          <View style={st.fastest}>
+            <Text style={st.fastestText}>Fastest</Text>
+          </View>
+        </View>
+        <Text style={st.optTitle}>Add with AI</Text>
+        <Text style={st.optText}>Record or upload a walkaround video, or vehicle photos. AI detects the VIN, color, mileage, and features, then fills in the form for you to review.</Text>
+        <View style={st.optFoot}>
+          <Video size={14} color="#5B3FD6" />
+          <Text style={[st.optFootText, { color: '#5B3FD6' }]}>Video</Text>
+          <Camera size={14} color="#5B3FD6" style={{ marginLeft: 8 }} />
+          <Text style={[st.optFootText, { color: '#5B3FD6' }]}>Photos</Text>
+          <ArrowRight size={16} color="#5B3FD6" style={{ marginLeft: 'auto' }} />
+        </View>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => {
+          tap();
+          onPick(ADD_MANUAL_PATH);
+        }}
+        style={({ pressed }) => [st.opt, { borderColor: '#BFDBFE', backgroundColor: '#F5F9FF' }, pressed && { borderColor: C.blue }]}
+      >
+        <View style={[st.optIcon, { backgroundColor: C.blue }]}>
+          <Keyboard size={20} color="#FFFFFF" />
+        </View>
+        <Text style={st.optTitle}>Add Manually</Text>
+        <Text style={st.optText}>Enter the VIN and tap Decode VIN to fill in the vehicle details automatically. Verify them, then enter the price, mileage, stock number, color, and add photos.</Text>
+        <View style={st.optFoot}>
+          <Text style={[st.optFootText, { color: C.primary }]}>Decode VIN & fill in the form</Text>
+          <ArrowRight size={16} color={C.primary} style={{ marginLeft: 'auto' }} />
+        </View>
+      </Pressable>
+    </View>
+  );
+}
+
+function AddVehicleSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const go = useGo();
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible={open} transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+      <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(15,23,42,0.5)' }]} onPress={onClose} accessibilityLabel="Close" />
+      <View style={[st.sheet, { paddingBottom: insets.bottom + 16 }]}>
+        <View style={st.grab} />
+        <View style={st.sheetHead}>
+          <View style={{ flex: 1 }}>
+            <Text style={st.sheetTitle}>Add a vehicle</Text>
+            <Text style={st.sheetSub}>Choose how you want to start.</Text>
+          </View>
+          <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close">
+            <X size={22} color={C.muted} />
+          </Pressable>
+        </View>
+        <ScrollView contentContainerStyle={{ padding: 16 }} bounces={false}>
+          <AddVehicleOptions
+            onPick={(path) => {
+              onClose();
+              setTimeout(() => go(path), 120);
+            }}
+          />
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+}
+
 /* ================================ top bars ================================ */
 /** Top bar of the main pages (web, phone width): ☰ · dealership name · green "+" (Add Vehicle). */
 export function AppHeader() {
   const insets = useSafeAreaInsets();
-  const { openMenu } = useShell();
+  const { openMenu, openAddVehicle } = useShell();
   const { dealership, can } = useSession();
-  const go = useGo();
   return (
     <View style={[st.bar, { paddingTop: insets.top + 10 }]}>
       <Pressable
@@ -385,7 +510,7 @@ export function AppHeader() {
         <Pressable
           onPress={() => {
             tap();
-            go(ADD_VEHICLE_PATH);
+            openAddVehicle();
           }}
           hitSlop={8}
           style={({ pressed }) => [st.plus, pressed && { opacity: 0.85 }]}
@@ -475,5 +600,18 @@ const st = StyleSheet.create({
   barBtn: { minWidth: 32, height: 34, justifyContent: 'center' },
   barTitle: { flex: 1, textAlign: 'center', fontSize: 15, fontWeight: '700', color: C.ink },
   backText: { fontSize: 15, fontWeight: '600', color: C.ink, marginLeft: -2 },
+  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '88%', backgroundColor: '#FFFFFF', borderTopLeftRadius: 18, borderTopRightRadius: 18 },
+  grab: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: '#CBD5E1', marginTop: 8 },
+  sheetHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: C.line },
+  sheetTitle: { fontSize: 20, fontWeight: '700', color: C.ink },
+  sheetSub: { fontSize: 14, color: '#526077', marginTop: 2 },
+  opt: { borderWidth: 2, borderRadius: R.md, padding: 16, gap: 8 },
+  optIcon: { width: 40, height: 40, borderRadius: R.md, alignItems: 'center', justifyContent: 'center' },
+  optTitle: { fontSize: 16, fontWeight: '700', color: C.ink },
+  optText: { fontSize: 13, color: '#475569', lineHeight: 20 },
+  optFoot: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  optFootText: { fontSize: 12, fontWeight: '600' },
+  fastest: { backgroundColor: '#EDE9FE', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 2 },
+  fastestText: { fontSize: 12, fontWeight: '700', color: '#5B3FD6' },
   plus: { width: 32, height: 32, borderRadius: R.sm, backgroundColor: C.emerald, alignItems: 'center', justifyContent: 'center' },
 });

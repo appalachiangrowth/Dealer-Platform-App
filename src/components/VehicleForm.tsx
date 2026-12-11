@@ -9,40 +9,66 @@ import { BODY_STYLES, CERTIFIED, COLORS, CONDITIONS, DRIVETRAINS, FUEL_TYPES, MA
 import { STATUSES, STATUS_LABEL } from '../lib/format';
 import { applyVin, cargurusMissing, cleanVin, validate, VIN_RE, type FieldErrors, type VehicleDraft } from '../lib/vehicle';
 import type { VehicleStatus, VinDecode } from '../lib/types';
-import { Badge, Button, Card, Chip, Field, Input, Notice, Screen, SectionTitle, Select, notify } from './ui';
+import { Button, Card, Cell, Chip, Field, Grid, Input, Notice, Screen, SectionTitle, Select, notify } from './ui';
+import { DecodedCard, type DecodedItem } from './DecodedCard';
 import { PhotoManager } from './PhotoManager';
 
-export function VehicleForm({ initial, submitLabel, saving, onSubmit, aiFields, aiNotes }: {
+/** labels of the fields the VIN decoder can fill in (for the "X fields decoded" card) */
+const VIN_LABEL: Partial<Record<keyof VehicleDraft, string>> = {
+  year: 'Year', make: 'Make', model: 'Model', trim: 'Trim', vehicleType: 'Vehicle type', bodyStyle: 'Body style', transmission: 'Transmission',
+  fuelType: 'Fuel type', engine: 'Engine', horsepower: 'Horsepower', doors: 'Doors', drivetrain: 'Drivetrain',
+};
+/** the form fields counted for "X fields still empty" */
+const FORM_FIELDS: (keyof VehicleDraft)[] = [
+  'vin', 'year', 'make', 'model', 'trim', 'vehicleType', 'bodyStyle', 'stockNumber', 'mileage', 'transmission', 'fuelType', 'engine', 'horsepower', 'doors',
+  'exteriorColor', 'interiorColor', 'price', 'drivetrain', 'condition', 'certified', 'features', 'description',
+];
+
+/**
+ * Edit Vehicle form. Fields sit 2 per row (Year | Make, Model | Trim, …); VIN, photos, features, description and the
+ * buttons span the whole row. Decoding the VIN shows the "X fields decoded" card (field names only, no title line).
+ */
+export function VehicleForm({ initial, submitLabel, saving, onSubmit }: {
   initial: VehicleDraft; submitLabel: string; saving: boolean; onSubmit: (d: VehicleDraft) => void;
-  /** AI Quick Add: the fields the AI filled in (highlighted until the dealer changes them) and what to check */
-  aiFields?: (keyof VehicleDraft)[]; aiNotes?: string[];
 }) {
-  const [aiSet, setAiSet] = useState<Set<keyof VehicleDraft>>(() => new Set(aiFields || []));
-  const isAi = (k: keyof VehicleDraft) => aiSet.has(k);
   const [d, setD] = useState<VehicleDraft>(initial);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [uploading, setUploading] = useState(false);
-  const [vinNote, setVinNote] = useState<{ ok: boolean; text: string } | null>(null);
+  /** fields the last VIN decode filled in (dropped from the list once the dealer changes them) */
+  const [vinSet, setVinSet] = useState<(keyof VehicleDraft)[] | null>(null);
+  const [vinWarn, setVinWarn] = useState('');
+  const isVin = (k: keyof VehicleDraft) => !!vinSet?.includes(k);
 
   const set = <K extends keyof VehicleDraft>(k: K, v: VehicleDraft[K]) => {
     setD((cur) => ({ ...cur, [k]: v }));
     if (errors[k]) setErrors((e) => ({ ...e, [k]: undefined }));
-    // edited by hand: no longer "AI filled"
-    if (aiSet.has(k)) setAiSet((cur) => new Set([...cur].filter((x) => x !== k)));
+    // changed by hand: no longer "from the VIN record"
+    if (vinSet?.includes(k)) setVinSet((cur) => (cur ? cur.filter((x) => x !== k) : cur));
   };
+  const vinTag = (k: keyof VehicleDraft) =>
+    isVin(k) ? (
+      <View style={st.vinTag}>
+        <Text style={st.vinTagText}>VIN</Text>
+      </View>
+    ) : undefined;
 
   // POST /dealer/ai/decode-vin { vin } → { fields, warnings, checkDigitOk }
   const decode = useMutation({
     mutationFn: (vin: string) => api<VinDecode>('/dealer/ai/decode-vin', { body: { vin }, timeout: 45_000 }),
     onSuccess: (r) => {
+      const got = (r.fields || {}) as Record<string, string | undefined>;
+      // the fields the official VIN record has a value for (applyVin only overwrites with non-empty answers)
+      const filled = (Object.keys(VIN_LABEL) as (keyof VehicleDraft)[]).filter((k) => String(got[VIN_KEY[k] || ''] || '').trim());
       setD((cur) => applyVin(cur, r));
-      const name = [r.fields?.year, r.fields?.make, r.fields?.model, r.fields?.trim].filter(Boolean).join(' ');
-      const warn = [...(r.checkDigitOk ? [] : ['The VIN check digit does not match — please re-read the VIN.']), ...(r.warnings || [])];
-      setVinNote({ ok: !warn.length, text: [name ? `Decoded: ${name}.` : 'The VIN database had no details for this VIN.', ...warn].join(' ') });
-      notify(!!name);
+      setVinSet(filled);
+      const warn = [...(r.checkDigitOk ? [] : ['The VIN check digit does not match — please re-read the VIN.']), ...(r.clean ? [] : r.warnings || [])];
+      if (!r.fields?.make && !r.fields?.year) warn.unshift('The VIN database had no details for this VIN.');
+      setVinWarn(warn.join(' '));
+      notify(filled.length > 0);
     },
     onError: (e) => {
-      setVinNote({ ok: false, text: (e as Error).message });
+      setVinSet(null);
+      setVinWarn((e as Error).message);
       notify(false);
     },
   });
@@ -53,7 +79,7 @@ export function VehicleForm({ initial, submitLabel, saving, onSubmit, aiFields, 
       setErrors((e) => ({ ...e, vin: 'A VIN has exactly 17 letters and numbers, and never I, O or Q.' }));
       return;
     }
-    setVinNote(null);
+    setVinWarn('');
     decode.mutate(vin);
   };
   const paste = async () => {
@@ -78,19 +104,22 @@ export function VehicleForm({ initial, submitLabel, saving, onSubmit, aiFields, 
   };
 
   const cgMiss = d.status === 'PUBLISHED' && d.syndicateCargurus ? cargurusMissing(d) : [];
+  const decodedItems: DecodedItem[] = (vinSet || []).filter((k) => String(d[k] || '').trim()).map((k) => ({ key: k, label: VIN_LABEL[k] as string, src: 'VIN' }));
+  const emptyCount = FORM_FIELDS.filter((k) => !String(d[k] ?? '').trim()).length;
+  const pub = d.status === 'PUBLISHED';
+
+  const sel = (k: keyof VehicleDraft, label: string, options: string[]) => (
+    <Field dense label={label} tag={vinTag(k)}>
+      <Select dense value={String(d[k] || '')} options={options} onChange={(v) => set(k, v as never)} title={label} allowEmpty />
+    </Field>
+  );
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={90}>
       <Screen>
-        {aiFields ? (
-          <Notice tone="info">
-            {aiFields.length ? '✦ The AI filled in the highlighted fields. Check them, add the price, then save.' : 'The AI could not read details from these pictures. Fill in the form by hand.'}
-            {aiNotes?.length ? `\n\n• ${aiNotes.join('\n• ')}` : ''}
-          </Notice>
-        ) : null}
         <Card>
           <SectionTitle>VIN decoder</SectionTitle>
-          <Field label="VIN (17 characters)" ai={isAi('vin')} error={errors.vin} hint={`${vin.length}/17`}>
+          <Field label="VIN (17 characters)" error={errors.vin} hint={`${vin.length}/17`}>
             <View style={st.row}>
               <Input
                 value={d.vin}
@@ -106,95 +135,95 @@ export function VehicleForm({ initial, submitLabel, saving, onSubmit, aiFields, 
             </View>
           </Field>
           <Button title="Decode VIN" icon={<ScanLine size={20} color="#FFFFFF" />} onPress={runDecode} loading={decode.isPending} disabled={vin.length !== 17} />
-          {vinNote ? (
+          {vinWarn ? (
             <View style={{ marginTop: 12, marginBottom: -14 }}>
-              <Notice tone={vinNote.ok ? 'ok' : 'warn'}>{vinNote.text}</Notice>
+              <Notice tone="warn">{vinWarn}</Notice>
             </View>
           ) : null}
         </Card>
 
+        {vinSet ? <DecodedCard items={decodedItems} emptyCount={emptyCount} /> : null}
+
         <Card>
-          <SectionTitle right={isAi('images') ? <Badge label="✦ attached by AI" tone="info" /> : undefined}>Photos</SectionTitle>
+          <SectionTitle>Photos</SectionTitle>
           <PhotoManager value={d.images} onChange={(urls) => set('images', urls)} onBusyChange={setUploading} error={errors.images} />
         </Card>
 
         <Card>
-          <SectionTitle>Vehicle</SectionTitle>
-          <Field label="Stock #">
-            <Input value={d.stockNumber} onChangeText={(t) => set('stockNumber', t)} maxLength={MAXLEN.stockNumber} autoCapitalize="characters" autoCorrect={false} />
-          </Field>
-          <View style={st.row}>
-            <View style={{ flex: 1 }}>
-              <Field label="Year" ai={isAi('year')} error={errors.year} required={d.status === 'PUBLISHED'}>
-                <Input value={d.year} onChangeText={(t) => set('year', t.replace(/[^0-9]/g, '').slice(0, 4))} keyboardType="number-pad" invalid={!!errors.year} placeholder="2021" />
+          <SectionTitle>Vehicle details</SectionTitle>
+          <Grid>
+            <Cell>
+              <Field dense label="Year" tag={vinTag('year')} error={errors.year} required={pub}>
+                <Input dense value={d.year} onChangeText={(t) => set('year', t.replace(/[^0-9]/g, '').slice(0, 4))} keyboardType="number-pad" invalid={!!errors.year} placeholder="2021" />
               </Field>
-            </View>
-            <View style={{ flex: 2 }}>
-              <Field label="Make" ai={isAi('make')} error={errors.make} required>
-                <Input value={d.make} onChangeText={(t) => set('make', t)} maxLength={MAXLEN.make} invalid={!!errors.make} placeholder="Ford" />
+            </Cell>
+            <Cell>
+              <Field dense label="Make" tag={vinTag('make')} error={errors.make} required>
+                <Input dense value={d.make} onChangeText={(t) => set('make', t)} maxLength={MAXLEN.make} invalid={!!errors.make} placeholder="Ford" />
               </Field>
-            </View>
-          </View>
-          <Field label="Model" ai={isAi('model')} error={errors.model} required={d.status === 'PUBLISHED'}>
-            <Input value={d.model} onChangeText={(t) => set('model', t)} maxLength={MAXLEN.model} invalid={!!errors.model} placeholder="F-150" />
-          </Field>
-          <Field label="Trim" ai={isAi('trim')}>
-            <Input value={d.trim} onChangeText={(t) => set('trim', t)} maxLength={MAXLEN.trim} placeholder="XLT SuperCrew" />
-          </Field>
-          <View style={st.row}>
-            <View style={{ flex: 1 }}>
-              <Field label="Price ($)" error={errors.price} required={d.status === 'PUBLISHED'}>
-                <Input value={d.price} onChangeText={(t) => set('price', t.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" invalid={!!errors.price} placeholder="24995" />
+            </Cell>
+            <Cell>
+              <Field dense label="Model" tag={vinTag('model')} error={errors.model} required={pub}>
+                <Input dense value={d.model} onChangeText={(t) => set('model', t)} maxLength={MAXLEN.model} invalid={!!errors.model} placeholder="F-150" />
               </Field>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Field label="Mileage" ai={isAi('mileage')} error={errors.mileage} required={d.status === 'PUBLISHED'}>
-                <Input value={d.mileage} onChangeText={(t) => set('mileage', t.replace(/[^0-9]/g, ''))} keyboardType="number-pad" invalid={!!errors.mileage} placeholder="45210" />
+            </Cell>
+            <Cell>
+              <Field dense label="Trim" tag={vinTag('trim')}>
+                <Input dense value={d.trim} onChangeText={(t) => set('trim', t)} maxLength={MAXLEN.trim} placeholder="XLT" />
               </Field>
-            </View>
-          </View>
-          <Field label="Condition">
-            <Select value={d.condition} options={CONDITIONS} onChange={(v) => set('condition', v)} title="Condition" allowEmpty />
-          </Field>
-          <Field label="Certified Pre-Owned" hint="Yes only if it passed a manufacturer's certified pre-owned programme.">
-            <Select value={d.certified} options={CERTIFIED} onChange={(v) => set('certified', v as VehicleDraft['certified'])} title="Certified Pre-Owned" allowEmpty />
-          </Field>
-        </Card>
-
-        <Card>
-          <SectionTitle>Specs</SectionTitle>
-          <Field label="Exterior Color" ai={isAi('exteriorColor')}>
-            <Select value={d.exteriorColor} options={COLORS} onChange={(v) => set('exteriorColor', v)} title="Exterior Color" allowEmpty />
-          </Field>
-          <Field label="Interior Color" ai={isAi('interiorColor')}>
-            <Select value={d.interiorColor} options={COLORS} onChange={(v) => set('interiorColor', v)} title="Interior Color" allowEmpty />
-          </Field>
-          <Field label="Body Style" ai={isAi('bodyStyle')}>
-            <Select value={d.bodyStyle} options={BODY_STYLES} onChange={(v) => set('bodyStyle', v)} title="Body Style" allowEmpty />
-          </Field>
-          <Field label="Vehicle Type" ai={isAi('vehicleType')}>
-            <Select value={d.vehicleType} options={VEHICLE_TYPES} onChange={(v) => set('vehicleType', v)} title="Vehicle Type" allowEmpty />
-          </Field>
-          <Field label="Transmission" ai={isAi('transmission')}>
-            <Select value={d.transmission} options={TRANSMISSIONS} onChange={(v) => set('transmission', v)} title="Transmission" allowEmpty />
-          </Field>
-          <Field label="Drivetrain" ai={isAi('drivetrain')}>
-            <Select value={d.drivetrain} options={DRIVETRAINS} onChange={(v) => set('drivetrain', v)} title="Drivetrain" allowEmpty />
-          </Field>
-          <Field label="Fuel Type" ai={isAi('fuelType')}>
-            <Select value={d.fuelType} options={FUEL_TYPES} onChange={(v) => set('fuelType', v)} title="Fuel Type" allowEmpty />
-          </Field>
-          <Field label="Engine" ai={isAi('engine')}>
-            <Input value={d.engine} onChangeText={(t) => set('engine', t)} maxLength={MAXLEN.engine} placeholder="3.5L V6 Turbo" />
-          </Field>
+            </Cell>
+            <Cell>{sel('vehicleType', 'Vehicle type', VEHICLE_TYPES)}</Cell>
+            <Cell>{sel('bodyStyle', 'Body style', BODY_STYLES)}</Cell>
+            <Cell>
+              <Field dense label="Stock No">
+                <Input dense value={d.stockNumber} onChangeText={(t) => set('stockNumber', t)} maxLength={MAXLEN.stockNumber} autoCapitalize="characters" autoCorrect={false} />
+              </Field>
+            </Cell>
+            <Cell>
+              <Field dense label="Mileage" error={errors.mileage} required={pub}>
+                <Input dense value={d.mileage} onChangeText={(t) => set('mileage', t.replace(/[^0-9]/g, ''))} keyboardType="number-pad" invalid={!!errors.mileage} placeholder="45210" />
+              </Field>
+            </Cell>
+            <Cell>{sel('transmission', 'Transmission', TRANSMISSIONS)}</Cell>
+            <Cell>{sel('fuelType', 'Fuel type', FUEL_TYPES)}</Cell>
+            <Cell>
+              <Field dense label="Engine" tag={vinTag('engine')}>
+                <Input dense value={d.engine} onChangeText={(t) => set('engine', t)} maxLength={MAXLEN.engine} placeholder="3.5L V6" />
+              </Field>
+            </Cell>
+            <Cell>
+              <Field dense label="Horsepower" tag={vinTag('horsepower')}>
+                <Input dense value={d.horsepower} onChangeText={(t) => set('horsepower', t)} maxLength={MAXLEN.horsepower} keyboardType="number-pad" placeholder="300" />
+              </Field>
+            </Cell>
+            <Cell>
+              <Field dense label="Doors" tag={vinTag('doors')}>
+                <Input dense value={d.doors} onChangeText={(t) => set('doors', t.replace(/[^0-9]/g, ''))} maxLength={MAXLEN.doors} keyboardType="number-pad" placeholder="4" />
+              </Field>
+            </Cell>
+            <Cell>{sel('exteriorColor', 'Exterior Color', COLORS)}</Cell>
+            <Cell>{sel('interiorColor', 'Interior Color', COLORS)}</Cell>
+            <Cell>
+              <Field dense label="Price ($)" error={errors.price} required={pub}>
+                <Input dense value={d.price} onChangeText={(t) => set('price', t.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" invalid={!!errors.price} placeholder="24995" />
+              </Field>
+            </Cell>
+            <Cell>{sel('drivetrain', 'Drivetrain', DRIVETRAINS)}</Cell>
+            <Cell>{sel('condition', 'Condition', CONDITIONS)}</Cell>
+            <Cell full>
+              <Field dense label="Certified Pre-Owned" hint="Yes only if it passed a manufacturer's certified pre-owned program.">
+                <Select dense value={d.certified} options={CERTIFIED} onChange={(v) => set('certified', v as VehicleDraft['certified'])} title="Certified Pre-Owned" allowEmpty />
+              </Field>
+            </Cell>
+          </Grid>
         </Card>
 
         <Card>
           <SectionTitle>Features & description</SectionTitle>
-          <Field label="Features" ai={isAi('features')} hint="One feature per line.">
+          <Field label="Features" hint="One feature per line.">
             <Input value={d.features} onChangeText={(t) => set('features', t)} multiline placeholder={'Backup camera\nHeated seats\nApple CarPlay'} />
           </Field>
-          <Field label="Description" ai={isAi('description')}>
+          <Field label="Description">
             <Input value={d.description} onChangeText={(t) => set('description', t)} multiline maxLength={MAXLEN.description} style={{ minHeight: 150 }} />
           </Field>
         </Card>
@@ -230,9 +259,17 @@ export function VehicleForm({ initial, submitLabel, saving, onSubmit, aiFields, 
   );
 }
 
+/** draft key → decode-vin field key */
+const VIN_KEY: Partial<Record<keyof VehicleDraft, string>> = {
+  year: 'year', make: 'make', model: 'model', trim: 'trim', vehicleType: 'vtype', bodyStyle: 'body', transmission: 'trans', fuelType: 'fuel', engine: 'engine',
+  horsepower: 'hp', doors: 'doors', drivetrain: 'drive',
+};
+
 const st = StyleSheet.create({
   row: { flexDirection: 'row', gap: 10, alignItems: 'flex-start' },
   small: { fontSize: 13, color: C.muted, marginBottom: 6 },
   sw: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, marginTop: 6 },
   swText: { fontSize: 15, color: C.ink, fontWeight: '600' },
+  vinTag: { backgroundColor: '#DBEAFE', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1, marginBottom: 4 },
+  vinTagText: { fontSize: 10.5, fontWeight: '800', color: '#1D4ED8' },
 });

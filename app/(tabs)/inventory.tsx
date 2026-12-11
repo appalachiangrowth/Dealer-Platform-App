@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FlatList, Image, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
-import { Facebook, ImageOff, Plus, Search, Sparkles, X } from 'lucide-react-native';
+import { Facebook, ImageOff, Search, Sparkles, Video, X } from 'lucide-react-native';
 import { api, mediaUrl } from '../../src/lib/api';
 import { C, R } from '../../src/lib/theme';
 import { cover, miles, money, vehicleName } from '../../src/lib/format';
@@ -208,7 +208,7 @@ export default function Inventory() {
           data={aiItems}
           keyExtractor={(v) => v.id}
           renderItem={({ item }) => <VehicleCard v={item} onPress={() => open(item)} />}
-          contentContainerStyle={{ padding: 16, paddingBottom: 100 }}
+          contentContainerStyle={{ padding: 16, paddingBottom: 140 }}
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={
             <View style={st.aiBox}>
@@ -257,7 +257,7 @@ export default function Inventory() {
           data={list.data?.items || []}
           keyExtractor={(v) => v.id}
           renderItem={({ item }) => <VehicleCard v={item} onPress={() => open(item)} />}
-          contentContainerStyle={{ padding: 16, paddingBottom: 100 }}
+          contentContainerStyle={{ padding: 16, paddingBottom: 140 }}
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={list.isRefetching} onRefresh={() => void list.refetch()} tintColor={C.primary} />}
           ListEmptyComponent={
@@ -286,16 +286,33 @@ export default function Inventory() {
         />
       )}
 
-      <Pressable
-        accessibilityLabel="Add vehicle"
-        onPress={() => {
-          tap();
-          router.push('/vehicle/add');
-        }}
-        style={({ pressed }) => [st.fab, pressed && { opacity: 0.85 }]}
-      >
-        <Plus size={28} color="#FFFFFF" />
-      </Pressable>
+      {/* no manual "Add vehicle": Add with AI (Photos & VIN) or Add with Video, like the web portal */}
+      <View style={st.fabs} pointerEvents="box-none">
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Add with AI"
+          onPress={() => {
+            tap();
+            router.push({ pathname: '/vehicle/ai', params: { mode: 'photos' } });
+          }}
+          style={({ pressed }) => [st.fab, pressed && { opacity: 0.85 }]}
+        >
+          <Sparkles size={18} color="#FFFFFF" />
+          <Text style={st.fabText}>Add with AI</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Add with Video"
+          onPress={() => {
+            tap();
+            router.push({ pathname: '/vehicle/ai', params: { mode: 'video' } });
+          }}
+          style={({ pressed }) => [st.fab, { backgroundColor: '#7C3AED' }, pressed && { opacity: 0.85 }]}
+        >
+          <Video size={18} color="#FFFFFF" />
+          <Text style={st.fabText}>Add with Video</Text>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -323,5 +340,7 @@ const st = StyleSheet.create({
   badges: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 8 },
   fb: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#E7F0FE', alignItems: 'center', justifyContent: 'center' },
   more: { textAlign: 'center', color: C.muted, fontSize: 13, paddingVertical: 12 },
-  fab: { position: 'absolute', right: 18, bottom: 22, width: 60, height: 60, borderRadius: 30, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center', elevation: 6, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 8, shadowOffset: { width: 0, height: 4 } },
+  fabs: { position: 'absolute', right: 16, bottom: 20, gap: 10, alignItems: 'flex-end' },
+  fab: { flexDirection: 'row', alignItems: 'center', gap: 7, height: 46, paddingHorizontal: 16, borderRadius: 23, backgroundColor: C.primary, elevation: 6, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 8, shadowOffset: { width: 0, height: 4 } },
+  fabText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
 });

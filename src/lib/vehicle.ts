@@ -1,4 +1,5 @@
 import type { Vehicle, VehicleStatus, VinDecode } from './types';
+import { normBodyStyle } from './options';
 
 /** What the form edits (text inputs keep strings; converted in toBody). */
 export interface VehicleDraft {
@@ -21,6 +22,8 @@ export interface VehicleDraft {
   drivetrain: string;
   fuelType: string;
   engine: string;
+  horsepower: string;
+  doors: string;
   status: VehicleStatus;
   features: string;
   description: string;
@@ -33,7 +36,7 @@ export interface VehicleDraft {
 
 export const EMPTY_DRAFT: VehicleDraft = {
   vin: '', stockNumber: '', year: '', make: '', model: '', trim: '', price: '', mileage: '', condition: 'Used', certified: '',
-  exteriorColor: '', interiorColor: '', bodyStyle: '', vehicleType: 'Car', transmission: '', drivetrain: '', fuelType: '', engine: '',
+  exteriorColor: '', interiorColor: '', bodyStyle: '', vehicleType: 'Car', transmission: '', drivetrain: '', fuelType: '', engine: '', horsepower: '', doors: '',
   status: 'PUBLISHED', features: '', description: '', images: [], syndicateCargurus: true, syndicateFacebook: true,
 };
 
@@ -44,8 +47,9 @@ export function draftFrom(v: Vehicle): VehicleDraft {
     vin: str(v.vin), stockNumber: str(v.stockNumber), year: str(v.year), make: str(v.make), model: str(v.model), trim: str(v.trim),
     price: v.price === null || v.price === undefined ? '' : String(Number(v.price)), mileage: str(v.mileage),
     condition: str(v.condition), certified: v.certified ? 'Yes' : 'No',
-    exteriorColor: str(v.exteriorColor), interiorColor: str(v.interiorColor), bodyStyle: str(v.bodyStyle), vehicleType: str(v.vehicleType),
+    exteriorColor: str(v.exteriorColor), interiorColor: str(v.interiorColor), bodyStyle: normBodyStyle(v.bodyStyle), vehicleType: str(v.vehicleType),
     transmission: str(v.transmission), drivetrain: str(v.drivetrain), fuelType: str(v.fuelType), engine: str(v.engine),
+    horsepower: str(v.horsepower), doors: str(v.doors),
     status: v.status, features: (v.features || []).join('\n'), description: str(v.description), images: [...(v.images || [])],
     syndicateCargurus: v.syndicateCargurus !== false, syndicateFacebook: v.syndicateFacebook !== false,
   };
@@ -76,6 +80,8 @@ export function toBody(d: VehicleDraft): Record<string, unknown> {
     drivetrain: d.drivetrain,
     fuelType: d.fuelType,
     engine: d.engine.trim(),
+    horsepower: d.horsepower.trim(),
+    doors: d.doors.trim(),
     status: d.status,
     features: lines(d.features),
     description: d.description.trim(),
@@ -152,11 +158,13 @@ export function applyVin(d: VehicleDraft, r: VinDecode): VehicleDraft {
     make: pick(d.make, f.make),
     model: pick(d.model, f.model),
     trim: pick(d.trim, f.trim),
-    bodyStyle: pick(d.bodyStyle, f.body),
+    bodyStyle: normBodyStyle(pick(d.bodyStyle, f.body)),
     vehicleType: pick(d.vehicleType, f.vtype),
     engine: pick(d.engine, f.engine),
     transmission: pick(d.transmission, f.trans),
     drivetrain: pick(d.drivetrain, f.drive),
     fuelType: pick(d.fuelType, f.fuel),
+    horsepower: pick(d.horsepower, f.hp),
+    doors: pick(d.doors, f.doors),
   };
 }

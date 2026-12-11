@@ -7,12 +7,12 @@ import { C, R } from '../src/lib/theme';
 import { Badge, Button, Card, ErrorView, Input, Loading, Notice, Screen, SectionTitle, notify, tap } from '../src/components/ui';
 
 /**
- * Design & colours — the same endpoints as dealer-portal/app/dealer/design/page.tsx (permission "design"):
+ * Design & colors — the same endpoints as dealer-portal/app/dealer/design/page.tsx (permission "design"):
  *   GET  /dealer/design            → { current, colors: { slots, values }, catalog, paymentInstructions }
  *   POST /dealer/design/activate   { themeId }           → the same answer as GET
  *   PUT  /dealer/design/colors     { colors: { [slot.key]: '#RRGGBB' } } → the same answer as GET
  *   POST /dealer/design/request    { themeId, note }     (ask the platform to unlock a paid design)
- * The colour boxes are the active design's own "colour slots" — each design defines its own list.
+ * The color boxes are the active design's own "color slots" — each design defines its own list.
  */
 type Slot = { key: string; label: string; default: string; hint: string };
 type Access = { paid: boolean; label: string; unlocked: boolean; requested: string; allowed: boolean };
@@ -27,10 +27,10 @@ type DesignView = {
 // the backend accepts #RGB and #RRGGBB (common/util.ts isColor)
 const HEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 const full = (h: string) => (h.length === 4 ? `#${h[1]}${h[1]}${h[2]}${h[2]}${h[3]}${h[3]}` : h).toUpperCase();
-/** quick picks (the server has no preset list: any hex colour is allowed) */
+/** quick picks (the server has no preset list: any hex color is allowed) */
 const PRESETS = ['#0F172A', '#1D4ED8', '#0EA5E9', '#0D9488', '#15803D', '#CA8A04', '#EA580C', '#DC2626', '#BE185D', '#7C3AED', '#475569', '#FFFFFF'];
 
-/** black or white text, whichever reads better on this colour */
+/** black or white text, whichever reads better on this color */
 function inkOn(hex: string): string {
   const h = full(hex);
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -71,8 +71,8 @@ export default function Design() {
   });
   const save = useMutation({
     mutationFn: (c: Record<string, string>) => api<DesignView>('/dealer/design/colors', { method: 'PUT', body: { colors: c } }),
-    onSuccess: (r) => done(r, 'Colours saved — your website is updated'),
-    onError: fail('Colours not saved'),
+    onSuccess: (r) => done(r, 'Colors saved — your website is updated'),
+    onError: fail('Colors not saved'),
   });
   const request = useMutation({
     mutationFn: (themeId: string) => api<unknown>('/dealer/design/request', { method: 'POST', body: { themeId, note: 'Requested from the mobile app' } }),
@@ -89,7 +89,7 @@ export default function Design() {
     if (q.error instanceof ApiError && q.error.status === 403) {
       return (
         <Screen>
-          <Notice tone="warn">Your login does not have the “Design & colours” permission. Ask your dealership admin.</Notice>
+          <Notice tone="warn">Your login does not have the “Design & colors” permission. Ask your dealership admin.</Notice>
         </Screen>
       );
     }
@@ -107,7 +107,7 @@ export default function Design() {
   const active = slots.find((s) => s.key === slotKey) || slots[0];
   const setColor = (key: string, v: string) => setColors((c) => ({ ...c, [key]: v }));
 
-  // which colours play "header", "button" and "badge" in the preview: by the slot names, else by position
+  // which colors play "header", "button" and "badge" in the preview: by the slot names, else by position
   const find = (re: RegExp, fallback: number) => slots.find((s) => re.test(`${s.key} ${s.label}`)) || slots[Math.min(fallback, slots.length - 1)];
   const primary = slots.length ? shown(find(/primary|brand|main/i, 0)) : '#1D4ED8';
   const accent = slots.length ? shown(find(/accent|secondary|highlight|button/i, 1)) : '#EA580C';
@@ -157,13 +157,13 @@ export default function Design() {
               </View>
             </View>
           </View>
-          <Text style={st.pvNote}>Preview · {data.current.name} with your colours</Text>
+          <Text style={st.pvNote}>Preview · {data.current.name} with your colors</Text>
         </View>
 
         <Card>
-          <SectionTitle>Brand colours</SectionTitle>
-          <Text style={st.small}>For {data.current.name}. Tap a colour box, then pick a swatch or type a hex code.</Text>
-          {slots.length === 0 ? <Text style={[st.small, { marginTop: 8 }]}>This design has no colours to change.</Text> : null}
+          <SectionTitle>Brand colors</SectionTitle>
+          <Text style={st.small}>For {data.current.name}. Tap a color box, then pick a swatch or type a hex code.</Text>
+          {slots.length === 0 ? <Text style={[st.small, { marginTop: 8 }]}>This design has no colors to change.</Text> : null}
           {slots.map((s) => {
             const v = colors[s.key] || '';
             const on = active?.key === s.key;
@@ -187,7 +187,7 @@ export default function Design() {
                       style={{ flex: 1, minHeight: 42, fontSize: 15 }}
                     />
                     {v && v.toUpperCase() !== s.default.toUpperCase() ? (
-                      <Pressable hitSlop={10} onPress={() => setColor(s.key, s.default.toUpperCase())} accessibilityLabel="Back to the design's own colour">
+                      <Pressable hitSlop={10} onPress={() => setColor(s.key, s.default.toUpperCase())} accessibilityLabel="Back to the design's own color">
                         <RotateCcw size={18} color={C.muted} />
                       </Pressable>
                     ) : null}
@@ -207,7 +207,7 @@ export default function Design() {
                   return (
                     <Pressable
                       key={c}
-                      accessibilityLabel={`Colour ${c}`}
+                      accessibilityLabel={`Color ${c}`}
                       onPress={() => {
                         tap();
                         setColor(active.key, c);
@@ -225,7 +225,7 @@ export default function Design() {
           {slots.length ? (
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
               {changed ? <Button title="Undo" variant="secondary" onPress={() => setColors(saved)} style={{ flex: 1 }} /> : null}
-              <Button title="Save colours" onPress={submit} loading={save.isPending} disabled={!changed || invalid.length > 0} style={{ flex: 2 }} />
+              <Button title="Save colors" onPress={submit} loading={save.isPending} disabled={!changed || invalid.length > 0} style={{ flex: 2 }} />
             </View>
           ) : null}
         </Card>

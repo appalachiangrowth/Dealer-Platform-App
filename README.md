@@ -109,18 +109,25 @@ The dealership is inside a dealer's token. Platform owners pick one with the `X-
 
 | AI search | `POST /dealer/ai/command` `{ text, auto: false }` → `{ intent, reply, search, car_ids, cars }` (the portal's "Just tell it" bar; `auto: false` = nothing is ever changed from the search box) |
 | AI Quick Add | `GET /dealer/ai/status`, `POST /dealer/ai/analyze` `{ vehicle, images: [{ media_type, data }] }`, `POST /dealer/ai/analyze-video` `{ frames: [{ data }], audio }`, `POST /dealer/ai/read-closeups`, `POST /dealer/ai/write-description` — JSON with small base64 JPEGs (not multipart). The full photos go to `POST /dealer/media` |
-| Design & colours | `GET /dealer/design`, `POST /dealer/design/activate` `{ themeId }`, `PUT /dealer/design/colors` `{ colors }`, `POST /dealer/design/request` `{ themeId, note }` |
+| Design & colors | `GET /dealer/design`, `POST /dealer/design/activate` `{ themeId }`, `PUT /dealer/design/colors` `{ colors }`, `POST /dealer/design/request` `{ themeId, note }` |
 
 ### AI features
 
 - **AI search** (Inventory, and the "Ask AI" box on Home): one word, a VIN or a stock number is a normal search while you type.
   Two or more words, or the **AI** switch, send the question to the AI when you press Search. The server returns the matching
-  vehicles and one sentence — it has no structured filters (colour / price range) to show.
-- **Add with AI**: photos (up to 40) and / or a walkaround video. Photos are uploaded to the server (stored as `.jpeg`) and a
-  512 px copy goes to the AI. From a video the phone takes 12 – 18 still pictures; the video file itself is not uploaded, and
-  the dealer's voice is not read (the web portal does that in the browser). Reading videos needs Gemini, OpenRouter or Qwen
-  on the server (`AI_PROVIDER`). Year, make, model, trim, body, engine, drivetrain and fuel come from the VIN record, so the
-  VIN sticker must be readable, or type the VIN. The AI does not detect Condition or Certified Pre-Owned.
+  vehicles and one sentence — it has no structured filters (color / price range) to show.
+- **Adding a vehicle** works like the web portal (`dealer-portal/app/dealer/inventory/ai`): there is no manual "Add
+  vehicle" any more. **Add with AI** (Photos & VIN): the VIN is looked up as soon as 17 characters are typed
+  (`POST /dealer/ai/decode-vin`, duplicate check `GET /dealer/vehicles/vin-check`), and AI reads the photos by itself
+  (`POST /dealer/ai/analyze`, first 40 photos, 512 px copies). **Add with Video**: from a recorded or chosen walkaround
+  video the phone takes 16 – 36 still pictures, AI reads them in parts of 10 (`POST /dealer/ai/analyze-video`), then the VIN
+  sticker and odometer close-ups (`POST /dealer/ai/read-closeups`); 15 – 20 listing photos are picked from the stills and the
+  description is written (`POST /dealer/ai/write-description`). The video itself is not uploaded and the dealer's voice is not
+  read on the phone. Reading videos needs Gemini, OpenRouter or Qwen on the server (`AI_PROVIDER`).
+  As soon as the VIN is decoded (or AI has read the video) the **"X fields decoded"** card (field names only) and the full
+  form open, 2 fields per row, every value tagged VIN / AI / You / Needs you. Price and history come only from the dealer.
+  **Publish** / **Save as draft** upload the photos (`POST /dealer/media`) and save the vehicle (`POST /dealer/vehicles`,
+  same JSON body as the web). Photo branding bands are drawn by the web portal the next time it is opened.
 - Limits set by the server: 40 photos per analysis, 12 video stills per request, an hourly AI request limit per dealership.
 
 ### Things that work differently from what you might expect
@@ -149,10 +156,10 @@ app/                      screens (Expo Router)
   (tabs)/cargurus.tsx
   (tabs)/facebook.tsx
   (tabs)/settings.tsx     Business details + app info + logout
-  vehicle/add.tsx         Add vehicle: with AI or manually
-  vehicle/ai.tsx          Add with AI (photos / walkaround video)
-  vehicle/new.tsx         Add manually
-  design.tsx              Design & colours
+  vehicle/add.tsx         Add a vehicle: Add with AI or Add with Video
+  vehicle/ai.tsx          Add with AI (Photos & VIN) / Add with Video (walkaround video) + the full form
+  vehicle/new.tsx         old link: redirects to Add with AI
+  design.tsx              Design & colors
   vehicle/[id].tsx        Vehicle details & quick actions
   vehicle/edit/[id].tsx   Edit vehicle
 src/lib/                  api client, session, config, types, validation

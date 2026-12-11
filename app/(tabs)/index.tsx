@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
-import { Building2, Car, Facebook, Palette, Plus, RefreshCw, Sparkles } from 'lucide-react-native';
+import { Building2, Car, Facebook, Palette, RefreshCw, Sparkles, Video } from 'lucide-react-native';
 import { api, ApiError, mediaUrl } from '../../src/lib/api';
 import { useSession } from '../../src/lib/session';
 import { C, R } from '../../src/lib/theme';
@@ -22,7 +22,7 @@ function Kpi({ label, value, sub, tone }: { label: string; value: string; sub?: 
   );
 }
 
-function Action({ label, icon, onPress, primary }: { label: string; icon: React.ReactNode; onPress: () => void; primary?: boolean }) {
+function Action({ label, icon, onPress, primary, tone = C.primary }: { label: string; icon: React.ReactNode; onPress: () => void; primary?: boolean; tone?: string }) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -30,7 +30,7 @@ function Action({ label, icon, onPress, primary }: { label: string; icon: React.
         tap();
         onPress();
       }}
-      style={({ pressed }) => [st.action, primary && { backgroundColor: C.primary, borderColor: C.primary }, pressed && { opacity: 0.8 }]}
+      style={({ pressed }) => [st.action, primary && { backgroundColor: tone, borderColor: tone }, pressed && { opacity: 0.8 }]}
     >
       {icon}
       <Text style={[st.actionText, primary && { color: '#FFFFFF' }]}>{label}</Text>
@@ -122,7 +122,8 @@ export default function Home() {
 
       <SectionTitle>Quick actions</SectionTitle>
       <View style={st.grid}>
-        <Action primary label="+ Add Vehicle" icon={<Plus size={26} color="#FFFFFF" />} onPress={() => router.push('/vehicle/add')} />
+        <Action primary label="Add with AI" icon={<Sparkles size={26} color="#FFFFFF" />} onPress={() => router.push({ pathname: '/vehicle/ai', params: { mode: 'photos' } })} />
+        <Action primary tone="#7C3AED" label="Add with Video" icon={<Video size={26} color="#FFFFFF" />} onPress={() => router.push({ pathname: '/vehicle/ai', params: { mode: 'video' } })} />
         <Action label="Manage Inventory" icon={<Car size={26} color={C.primary} />} onPress={() => router.push('/(tabs)/inventory')} />
         <Action label="CarGurus Sync" icon={<RefreshCw size={26} color={C.primary} />} onPress={() => router.push('/(tabs)/cargurus')} />
         <Action label="Facebook Post" icon={<Facebook size={26} color={C.fb} />} onPress={() => router.push('/(tabs)/facebook')} />

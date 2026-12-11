@@ -71,33 +71,47 @@ export function Button({ title, onPress, variant = 'primary', loading, disabled,
   );
 }
 
-export function Field({ label, error, hint, children, required, ai }: { label: string; error?: string; hint?: string; children: React.ReactNode; required?: boolean; ai?: boolean }) {
+export function Field({ label, error, hint, children, required, ai, dense, tag }: {
+  label: string; error?: string; hint?: string; children: React.ReactNode; required?: boolean; ai?: boolean;
+  /** compact label and spacing, for the 2-column form grid */
+  dense?: boolean;
+  /** small source tag on the right of the label (e.g. VIN / AI / You), instead of the "AI filled" tag */
+  tag?: React.ReactNode;
+}) {
   return (
-    <View style={[s.field, ai && s.fieldAi]}>
-      <View style={s.labelRow}>
-        <Text style={s.label}>
+    <View style={[s.field, dense && s.fieldDense, ai && (dense ? s.fieldAiDense : s.fieldAi)]}>
+      <View style={[s.labelRow, dense && { gap: 4, flexWrap: 'wrap' }]}>
+        <Text style={[s.label, dense && s.labelDense]}>
           {label}
           {required ? <Text style={{ color: C.bad }}> *</Text> : null}
         </Text>
-        {ai ? (
-          <View style={s.aiTag}>
-            <Text style={s.aiTagText}>✦ AI filled</Text>
+        {tag ?? (ai ? (
+          <View style={[s.aiTag, dense && s.aiTagDense]}>
+            <Text style={s.aiTagText}>{dense ? '✦ AI' : '✦ AI filled'}</Text>
           </View>
-        ) : null}
+        ) : null)}
       </View>
       {children}
-      {error ? <Text style={s.error}>{error}</Text> : hint ? <Text style={s.hint}>{hint}</Text> : null}
+      {error ? <Text style={[s.error, dense && { fontSize: 12 }]}>{error}</Text> : hint ? <Text style={[s.hint, dense && { fontSize: 12 }]}>{hint}</Text> : null}
     </View>
   );
 }
 
-export function Input({ invalid, style, ...p }: TextInputProps & { invalid?: boolean }) {
-  return <TextInput placeholderTextColor={C.faint} {...p} style={[s.input, p.multiline && s.inputMulti, invalid && { borderColor: C.bad }, style]} />;
+/** 2 fields per row (each child is a <Cell>); <Cell full> spans the whole row. */
+export function Grid({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+  return <View style={[s.grid, style]}>{children}</View>;
+}
+export function Cell({ children, full }: { children: React.ReactNode; full?: boolean }) {
+  return <View style={full ? s.cellFull : s.cell}>{children}</View>;
+}
+
+export function Input({ invalid, dense, style, ...p }: TextInputProps & { invalid?: boolean; dense?: boolean; ref?: React.Ref<TextInput> }) {
+  return <TextInput placeholderTextColor={C.faint} {...p} style={[s.input, dense && s.inputDense, p.multiline && s.inputMulti, invalid && { borderColor: C.bad }, style]} />;
 }
 
 /** Dropdown: opens a bottom sheet list. `allowEmpty` adds the "Select…" (blank) choice. */
-export function Select({ value, options, onChange, placeholder = 'Select…', allowEmpty, invalid, title }: {
-  value: string; options: string[]; onChange: (v: string) => void; placeholder?: string; allowEmpty?: boolean; invalid?: boolean; title?: string;
+export function Select({ value, options, onChange, placeholder = 'Select…', allowEmpty, invalid, title, dense }: {
+  value: string; options: string[]; onChange: (v: string) => void; placeholder?: string; allowEmpty?: boolean; invalid?: boolean; title?: string; dense?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const list = value && !options.includes(value) ? [value, ...options] : options;
@@ -110,10 +124,10 @@ export function Select({ value, options, onChange, placeholder = 'Select…', al
           tap();
           setOpen(true);
         }}
-        style={[s.input, s.selectRow, invalid && { borderColor: C.bad }]}
+        style={[s.input, dense && s.inputDense, s.selectRow, invalid && { borderColor: C.bad }]}
       >
-        <Text style={[s.selectText, !value && { color: C.faint }]} numberOfLines={1}>{value || placeholder}</Text>
-        <ChevronDown size={18} color={C.muted} />
+        <Text style={[s.selectText, dense && { fontSize: 14 }, !value && { color: C.faint }]} numberOfLines={1}>{value || placeholder}</Text>
+        <ChevronDown size={dense ? 16 : 18} color={C.muted} />
       </Pressable>
       <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
         <Pressable style={s.backdrop} onPress={() => setOpen(false)} />
@@ -226,6 +240,14 @@ export const s = StyleSheet.create({
   btnBorder: { borderWidth: 1, borderColor: C.line },
   btnText: { fontSize: 16, fontWeight: '700' },
   field: { marginBottom: 14 },
+  fieldDense: { marginBottom: 12 },
+  labelDense: { fontSize: 12, marginBottom: 4, flexShrink: 1 },
+  fieldAiDense: { backgroundColor: '#F5F3FF', borderRadius: R.sm, padding: 4, marginHorizontal: -4 },
+  aiTagDense: { paddingHorizontal: 6, paddingVertical: 1, marginBottom: 4 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5 },
+  cell: { width: '50%', paddingHorizontal: 5 },
+  cellFull: { width: '100%', paddingHorizontal: 5 },
+  inputDense: { minHeight: 42, paddingHorizontal: 10, fontSize: 14 },
   label: { fontSize: 13, fontWeight: '600', color: C.text, marginBottom: 6 },
   labelRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 },
   fieldAi: { backgroundColor: '#F5F3FF', borderRadius: R.md, padding: 8, marginHorizontal: -8 },

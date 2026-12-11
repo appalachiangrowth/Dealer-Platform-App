@@ -2,7 +2,13 @@
 
 export const CONDITIONS = ['New', 'Used', 'Certified', 'Rebuilt', 'Salvage'];
 export const VEHICLE_TYPES = ['Car', 'Truck', 'SUV', 'Van', 'Motorcycle', 'RV', 'Trailer'];
-export const BODY_STYLES = ['SUV', 'Sedan', 'Pickup Truck', 'Hatchback', 'Coupe', 'Convertible', 'Wagon', 'Minivan', 'Van / Passenger Van', 'Cargo Van'];
+/** body styles offered in the forms ("Pickup Truck" is now "Truck", like dealer-portal/lib/vin-check.ts) */
+export const BODY_STYLES = ['SUV', 'Sedan', 'Truck', 'Hatchback', 'Coupe', 'Convertible', 'Wagon', 'Minivan', 'Van / Passenger Van', 'Cargo Van'];
+/** older vehicles saved as "Pickup Truck" / "Pickup" show (and save) as "Truck" (the backend does the same) */
+export const normBodyStyle = (v: unknown) => {
+  const s = String(v ?? '').trim();
+  return /^pick[\s-]?up(\s+truck)?$/i.test(s) ? 'Truck' : s;
+};
 export const DRIVETRAINS = ['2WD', '4WD', 'AWD', 'FWD', 'RWD'];
 export const FUEL_TYPES = ['Gasoline', 'Diesel', 'Hybrid', 'Electric', 'Natural Gas', 'E-85 / Gasoline', 'Gasoline / Natural Gas', 'Propane', 'Flex Fuel', 'Hydrogen', 'Plugin Hybrid'];
 export const TRANSMISSIONS = [
@@ -20,5 +26,5 @@ export const CERTIFIED = ['Yes', 'No'];
 /** Max text lengths accepted by the backend (backend/src/vehicles/vehicle.fields.ts → VEHICLE_TEXT). */
 export const MAXLEN = {
   make: 60, model: 80, trim: 80, vehicleType: 40, bodyStyle: 40, condition: 20, stockNumber: 40, vin: 17,
-  exteriorColor: 60, interiorColor: 60, engine: 80, drivetrain: 60, transmission: 60, fuelType: 40, description: 8000,
+  exteriorColor: 60, interiorColor: 60, engine: 80, horsepower: 20, doors: 10, drivetrain: 60, transmission: 60, fuelType: 40, description: 8000,
 } as const;

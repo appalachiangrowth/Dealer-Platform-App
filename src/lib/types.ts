@@ -44,6 +44,9 @@ export interface Vehicle {
   exteriorColor: string;
   interiorColor: string;
   engine: string;
+  horsepower?: string;
+  doors?: string;
+  seats?: string;
   drivetrain: string;
   transmission: string;
   fuelType: string;
@@ -81,9 +84,11 @@ export interface Dashboard {
 
 /** POST /dealer/ai/decode-vin { vin } */
 export interface VinDecode {
-  fields: { year: string; make: string; model: string; trim: string; body: string; vtype: string; engine: string; fuel: string; drive: string; trans: string; doors?: string; seats?: string };
+  fields: { year: string; make: string; model: string; trim: string; body: string; vtype: string; engine: string; fuel: string; drive: string; trans: string; hp?: string; doors?: string; seats?: string };
   clean: boolean;
   warnings: string[];
+  /** safety equipment listed in the official VIN record */
+  safety?: string[];
   checkDigitOk: boolean;
 }
 

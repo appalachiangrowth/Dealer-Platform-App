@@ -58,8 +58,8 @@ export default function RootLayout() {
             <Stack.Screen name="index" options={{ headerShown: false }} />
             <Stack.Screen name="login" options={{ headerShown: false }} />
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-            <Stack.Screen name="vehicle/add" options={{ title: 'Add Vehicle' }} />
-            <Stack.Screen name="vehicle/new" options={{ title: 'Add Manually' }} />
+            <Stack.Screen name="vehicle/add" options={{ title: 'Add a vehicle' }} />
+            <Stack.Screen name="vehicle/new" options={{ title: 'Add with AI' }} />
             <Stack.Screen name="vehicle/ai" options={{ title: 'Add with AI' }} />
             <Stack.Screen name="design" options={{ title: 'Design & Colors' }} />
             <Stack.Screen name="vehicle/[id]" options={{ title: 'Vehicle' }} />

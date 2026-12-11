@@ -1,228 +1,1412 @@
-import React, { useState } from 'react';
-import { Alert, Image, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Camera, Check, Film, Images, Sparkles, Video, X } from 'lucide-react-native';
-import { api } from '../../src/lib/api';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Film, Images, Sparkles, Star, Video, X } from 'lucide-react-native';
+import { api, uploadPhoto } from '../../src/lib/api';
 import { useSession } from '../../src/lib/session';
-import { MAX_AI_PHOTOS, MIN_VIDEO_MS, runAiExtraction, type AiResult, type AiStatus, type LocalPhoto, type LocalVideo, type StepKey, type StepState } from '../../src/lib/ai';
-import { cleanVin, toBody, type VehicleDraft } from '../../src/lib/vehicle';
-import type { Vehicle } from '../../src/lib/types';
+import {
+  ANGLE_LABEL, MAX_AI_PHOTOS, MAX_PHOTOS, MIN_VIDEO_MS, aiPost, analyzeVideoInParts, arrangePhotos, checkVin, decodeVin, extractFrames, nextPhotoId, normVin, readCloseups,
+  shrink, videoPhotos, vinOk, type AiStatus, type Closeups, type Findings, type Frame, type Photo, type VinDup,
+} from '../../src/lib/ai';
+import { BODY_STYLES, normBodyStyle } from '../../src/lib/options';
+import type { Vehicle, VinDecode } from '../../src/lib/types';
 import { C, R } from '../../src/lib/theme';
-import { VehicleForm } from '../../src/components/VehicleForm';
-import { Button, Card, Field, Input, Notice, Screen, SectionTitle, notify, tap } from '../../src/components/ui';
+import { DecodedCard, type DecodedItem } from '../../src/components/DecodedCard';
+import { Button, Cell, Field, Grid, Input, Notice, Select, notify, s as ui, tap } from '../../src/components/ui';
 
-const STEP_ORDER: StepKey[] = ['upload', 'photos', 'video', 'vin', 'text'];
-let seq = 0;
+/**
+ * Add a vehicle — "Add with AI" (Photos & VIN) or "Add with Video" (Walkaround Video). The only way to add a vehicle,
+ * exactly like dealer-portal/app/dealer/inventory/ai/page.tsx:
+ *  · "Only you can answer these" (price and history, never filled in by AI)
+ *  · as soon as the VIN is decoded, or AI has read the video, the "X fields decoded" card (field names only) and the
+ *    full vehicle form open below, already filled in; every value is tagged VIN / AI / You / Needs you and can be changed.
+ *    Values the dealer changed are kept when AI finishes later.
+ *  · Save as draft / Publish uploads the photos (POST /dealer/media) and saves the vehicle (POST /dealer/vehicles).
+ */
 
-function clock(ms: number) {
-  const s = Math.round(ms / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+/* ======================= fields of the form (same as the web) ======================= */
+const OPT: Record<string, string[]> = {
+  vtype: ['Car', 'Truck', 'SUV', 'Van', 'Motorcycle'],
+  body: BODY_STYLES,
+  condition: ['Used', 'New'],
+  cpo: ['No', 'Yes'],
+  ext: ['Black', 'White', 'Silver', 'Gray', 'Blue', 'Red', 'Green', 'Brown', 'Beige', 'Gold', 'Orange', 'Yellow', 'Purple'],
+  int: ['Black', 'Gray', 'Beige', 'Brown', 'White', 'Red', 'Blue', 'Other'],
+  trans: ['Automatic', 'Manual', 'CVT', 'Dual-Clutch'],
+  drive: ['Front-Wheel Drive', 'Rear-Wheel Drive', 'All-Wheel Drive', 'Four-Wheel Drive'],
+  fuel: ['Gasoline', 'Diesel', 'Hybrid', 'Plug-in Hybrid', 'Electric', 'Biodiesel'],
+  itype: ['Cloth', 'Leather', 'Leatherette', 'Suede', 'Vinyl'],
+};
+// [key, label, required, tip, prefix, suffix, size ('wide' = whole row), kind ('area' = multi-line, whole row)]
+type FieldDef = [string, string, 0 | 1, string, string?, string?, string?, string?];
+const SECTIONS: [string, string, FieldDef[]][] = [
+  ['The basics', 'What the vehicle is. Buyers search by these first.', [
+    ['year', 'Year', 1, 'The model year, as 4 digits.'],
+    ['make', 'Make', 1, 'The manufacturer, e.g. Toyota or Ford.'],
+    ['model', 'Model', 1, 'The model name, e.g. Corolla or F-150.'],
+    ['trim', 'Trim', 1, 'The version of the model, e.g. LE or XLT.'],
+    ['vtype', 'Vehicle type', 0, 'The general category; decides which section of your website lists it.'],
+    ['body', 'Body style', 1, 'The shape: sedan, SUV, truck and so on.'],
+  ]],
+  ['Price & identification', 'What it costs and how it is identified.', [
+    ['stock', 'Stock No', 1, 'Your own stock number. Type it in; it is never created automatically.'],
+    ['mileage', 'Mileage', 1, 'The odometer reading in miles. Please double-check it.', '', 'mi'],
+    ['price', 'Price', 1, 'The selling price buyers see, in US dollars.', '$'],
+    ['fee', 'Processing fee', 0, 'Any documentation fee added at sale.', '$'],
+    ['msrp', 'MSRP', 0, 'The original manufacturer price when new.', '$'],
+    ['condition', 'Condition', 0, 'New or used.'],
+    ['cpo', 'Certified pre-owned', 0, 'Yes only if it passed a manufacturer certification program.'],
+    ['vin', 'VIN', 1, 'The 17-character Vehicle Identification Number.', '', '', 'wide'],
+    ['badge', 'Deal badge', 0, 'A short highlight on the listing, e.g. "One owner". Under 30 characters.', '', '', 'wide'],
+  ]],
+  ['Specifications', 'Engine, colors, drivetrain and history.', [
+    ['trans', 'Transmission', 1, 'How the vehicle changes gear.'],
+    ['fuel', 'Fuel type', 0, 'What the vehicle runs on.'],
+    ['engine', 'Engine', 0, 'Engine size and layout, e.g. 3.5L V6.'],
+    ['hp', 'Horsepower', 0, 'Engine power output.', '', 'hp'],
+    ['doors', 'Doors', 0, 'Number of passenger doors.'],
+    ['ext', 'Exterior color', 1, 'The main paint color, read by AI from the photos.'],
+    ['int', 'Interior color', 1, 'The main cabin color, read by AI from the photos.'],
+    ['itype', 'Interior material', 0, 'What the seats are made of. Added to the features list.'],
+    ['drive', 'Drivetrain', 0, 'Which wheels are powered.'],
+    ['seats', 'Seats', 0, 'How many people it carries.'],
+    ['mpg', 'Fuel economy', 0, 'Miles per gallon, city / highway.'],
+    ['tank', 'Tank size', 0, 'Fuel tank size in US gallons.', '', 'gal'],
+    ['owners', 'Previous owners', 1, 'From your answer in “Only you can answer these”.'],
+    ['accidents', 'Accidents', 0, 'From your answer in “Only you can answer these”.'],
+  ]],
+  ['Description & features', 'What makes this vehicle worth a visit.', [
+    ['description', 'Description', 1, 'Written by AI from the VIN record and what it saw. Edit it freely.', '', '', 'wide', 'area'],
+    ['options', 'Features', 0, 'Features seen in the photos, one per line.', '', '', 'wide', 'area'],
+    ['safety', 'Safety features', 0, 'From the official VIN record and the photos, one per line.', '', '', 'wide', 'area'],
+  ]],
+  ['Google search & web address', 'Filled automatically. Change only if you want to.', [
+    ['seoTitle', 'Search title', 0, 'The title shown in Google results.', '', '', 'wide'],
+    ['slug', 'Web address', 0, 'The end of this vehicle’s web address.', '', '', 'wide'],
+  ]],
+];
+const FORM_KEYS = SECTIONS.flatMap((s) => s[2].map((f) => f[0]));
+const LABEL: Record<string, string> = {};
+const REQUIRED: string[] = [];
+SECTIONS.forEach((s) =>
+  s[2].forEach((f) => {
+    LABEL[f[0]] = f[1];
+    if (f[2]) REQUIRED.push(f[0]);
+  }),
+);
+/** source chip next to a label: [background, text color, text] */
+const SRC_CHIP: Record<string, [string, string, string]> = {
+  vin: ['#DBEAFE', '#1D4ED8', 'VIN'], ai: ['#EDE9FE', '#5B3FD6', '✨ AI'], unsure: ['#FEF3C7', '#92400E', '✨ Check'],
+  you: ['#DCFCE7', '#15803D', 'You'], auto: ['#F1F5F9', '#475569', 'Auto'], miss: ['#FEE2E2', '#B91C1C', 'Needs you'],
+};
+/** where a value came from, for the "decoded" summary */
+const FILLED_BY: Record<string, 'VIN' | 'AI'> = { vin: 'VIN', ai: 'AI', unsure: 'AI' };
+const VSTEPS: [string, string][] = [
+  ['read', 'Opening the video'], ['frames', 'Looking through your video'], ['audio', 'Listening to what you said'], ['ai', 'AI is reading the video'],
+  ['close', 'Reading the VIN and mileage up close'], ['photos', 'Choosing the best photos'], ['vin', 'Looking up the VIN'],
+];
+
+type Mode = 'photos' | 'video';
+type You = { price: string; condition: string; cpo: string; owners: string; accidents: string; notes: string };
+type Res = { v: Record<string, string>; src: Record<string, string>; ev: Record<string, string>; ok: Record<string, boolean> };
+type Tone = 'ok' | 'warn' | 'bad' | 'info';
+type Note = { tone: Tone; text: string };
+type AiState = 'idle' | 'waiting' | 'running' | 'done' | 'error';
+type StepSt = { st: 'run' | 'ok' | 'err' | 'skip'; text?: string };
+/** form fields that are the answers of "Only you can answer these" (kept in step both ways) */
+const YOU_KEYS: Record<string, keyof You> = { price: 'price', condition: 'condition', cpo: 'cpo', owners: 'owners', accidents: 'accidents' };
+
+const lines = (s: string) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
+const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const clock = (ms: number) => {
+  const sec = Math.round(ms / 1000);
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+};
+
+function NoteBox({ n }: { n: Note }) {
+  return <Notice tone={n.tone}>{n.text}</Notice>;
+}
+function Num({ n, ok }: { n: number | string; ok: boolean }) {
+  return <View style={[st.num, ok && st.numOk]}>{ok ? <Check size={13} color="#FFFFFF" /> : <Text style={st.numText}>{n}</Text>}</View>;
+}
+function CardHead({ n, ok, title, text, right }: { n: number | string; ok: boolean; title: string; text?: string; right?: React.ReactNode }) {
+  return (
+    <View style={st.hd}>
+      <Num n={n} ok={ok} />
+      <View style={{ flex: 1 }}>
+        <Text style={st.h2}>{title}</Text>
+        {text ? <Text style={st.p}>{text}</Text> : null}
+      </View>
+      {right}
+    </View>
+  );
+}
+function Seg({ value, options, onChange }: { value: string; options: string[]; onChange: (v: string) => void }) {
+  return (
+    <View style={st.seg}>
+      {options.map((x) => (
+        <Pressable
+          key={x}
+          accessibilityRole="button"
+          accessibilityState={{ selected: value === x }}
+          onPress={() => {
+            tap();
+            onChange(x);
+          }}
+          style={[st.segb, value === x && st.segOn]}
+        >
+          <Text style={[st.segText, value === x && { color: '#FFFFFF' }]}>{x}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
 }
 
-export default function AiAddVehicle() {
-  const router = useRouter();
-  const qc = useQueryClient();
-  const { dealership } = useSession();
-  const [photos, setPhotos] = useState<LocalPhoto[]>([]);
-  const [video, setVideo] = useState<LocalVideo | null>(null);
-  const [vin, setVin] = useState('');
-  const [steps, setSteps] = useState<Partial<Record<StepKey, StepState>>>({});
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [result, setResult] = useState<AiResult | null>(null);
-
-  const status = useQuery({ queryKey: ['ai-status'], queryFn: () => api<AiStatus>('/dealer/ai/status'), staleTime: 5 * 60_000, retry: false });
-  const canVideo = status.data?.video !== false;
-
-  const addPhotos = (assets: ImagePicker.ImagePickerAsset[]) => {
-    setPhotos((cur) => {
-      const room = MAX_AI_PHOTOS - cur.length;
-      if (assets.length > room) Alert.alert('Photo limit', `The AI reads up to ${MAX_AI_PHOTOS} photos at once.`);
-      return [...cur, ...assets.slice(0, Math.max(0, room)).map((a) => ({ key: `a${Date.now()}_${seq++}`, uri: a.uri, width: a.width, height: a.height, name: a.fileName, mimeType: a.mimeType }))];
-    });
+/* ======================= photo strip (◀ ▶, ★ cover, ×) ======================= */
+function Thumbs({ photos, onChange, disabled }: { photos: Photo[]; onChange: (p: Photo[]) => void; disabled?: boolean }) {
+  const n = photos.length;
+  if (!n) return null;
+  const move = (i: number, j: number) => {
+    if (j < 0 || j >= n) return;
+    const a = photos.slice();
+    [a[i], a[j]] = [a[j], a[i]];
+    onChange(a);
   };
-  const pickVideo = (a: ImagePicker.ImagePickerAsset) => {
+  return (
+    <View style={st.thumbs}>
+      {photos.map((p, i) => (
+        <View key={p.id} style={st.th}>
+          <Image source={{ uri: p.uri }} style={st.thImg} />
+          <View style={st.thN}>
+            <Text style={st.thNText}>
+              {i + 1}
+              {i === 0 ? ' · Cover' : ''}
+            </Text>
+          </View>
+          {p.angle ? (
+            <View style={st.thAng}>
+              <Text style={st.thAngText} numberOfLines={1}>
+                {ANGLE_LABEL[p.angle] || p.angle}
+                {p.quality && p.quality <= 2 ? ' · blurry?' : ''}
+              </Text>
+            </View>
+          ) : null}
+          {!disabled ? (
+            <>
+              <Pressable hitSlop={6} style={[st.thBtn, st.thX]} accessibilityLabel={`Remove photo ${i + 1}`} onPress={() => onChange(photos.filter((x) => x.id !== p.id))}>
+                <X size={13} color="#FFFFFF" />
+              </Pressable>
+              <View style={st.thBar}>
+                <Pressable hitSlop={4} disabled={i === 0} style={[st.thSmall, i === 0 && { opacity: 0.3 }]} accessibilityLabel={`Move photo ${i + 1} left`} onPress={() => move(i, i - 1)}>
+                  <ChevronLeft size={15} color="#FFFFFF" />
+                </Pressable>
+                <Pressable
+                  hitSlop={4}
+                  disabled={i === 0}
+                  style={[st.thSmall, i === 0 && { opacity: 0.3 }]}
+                  accessibilityLabel={`Make photo ${i + 1} the cover`}
+                  onPress={() => onChange([p, ...photos.filter((x) => x.id !== p.id)])}
+                >
+                  <Star size={13} color="#FDE68A" />
+                </Pressable>
+                <Pressable hitSlop={4} disabled={i === n - 1} style={[st.thSmall, i === n - 1 && { opacity: 0.3 }]} accessibilityLabel={`Move photo ${i + 1} right`} onPress={() => move(i, i + 1)}>
+                  <ChevronRight size={15} color="#FFFFFF" />
+                </Pressable>
+              </View>
+            </>
+          ) : null}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/* ================================ screen ================================ */
+export default function AddVehicleWithAi() {
+  const router = useRouter();
+  const navigation = useNavigation();
+  const qc = useQueryClient();
+  const params = useLocalSearchParams<{ mode?: string }>();
+  const { me, dealership } = useSession();
+  const dealer = dealership?.name || 'our dealership';
+
+  // GET /dealer/ai/status
+  const statusQ = useQuery({ queryKey: ['ai-status'], queryFn: () => api<AiStatus>('/dealer/ai/status'), staleTime: 5 * 60_000, retry: false });
+  const status = statusQ.data || (statusQ.error ? { hasKey: false, provider: '', model: '', video: false, voice: false } : null);
+  const aiOff = me?.tenant?.features?.ai === false || status?.hasKey === false;
+  const canVideo = !aiOff && status?.video !== false;
+
+  const [mode, _setMode] = useState<Mode>(params.mode === 'video' ? 'video' : 'photos');
+  const modeRef = useRef<Mode>(mode);
+
+  // VIN
+  const [vin, setVin] = useState('');
+  const vinRef = useRef('');
+  const [vinHint, setVinHint] = useState<{ text: string; tone: 'muted' | 'bad' | 'warn' }>({ text: 'Looks up automatically when all 17 characters are entered.', tone: 'muted' });
+  const [vinBusy, setVinBusy] = useState(false);
+  const [decoded, _setDecoded] = useState<VinDecode | null>(null);
+  const decodedRef = useRef<VinDecode | null>(null);
+  const [vinNotes, setVinNotes] = useState<Note[]>([]);
+
+  // photos
+  const [photos, _setPhotos] = useState<Photo[]>([]);
+  const photosRef = useRef<Photo[]>([]);
+  const manualOrder = useRef(false);
+  const sentIds = useRef<number[]>([]);
+  /** photo id → server URL, so a failed save does not upload the same photo twice */
+  const uploaded = useRef<Map<number, string>>(new Map());
+
+  // AI
+  const [ai, _setAi] = useState<Findings | null>(null);
+  const aiRef = useRef<Findings | null>(null);
+  const [aiState, _setAiState] = useState<AiState>('idle');
+  const aiStateRef = useRef<AiState>('idle');
+  const [aiErr, setAiErr] = useState('');
+  const [aiMs, setAiMs] = useState(0);
+  const aiVer = useRef(0);
+  const lastRun = useRef('');
+
+  // video
+  const framesRef = useRef<Frame[]>([]);
+  const [videoInfo, setVideoInfo] = useState<{ name: string; durationMs: number } | null>(null);
+  const [vsteps, setVsteps] = useState<Record<string, StepSt>>({});
+  const [vNotes, setVNotes] = useState<Note[]>([]);
+  const [vDone, setVDone] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+
+  // only you
+  const [you, setYou] = useState<You>({ price: '', condition: 'Used', cpo: 'No', owners: '', accidents: '', notes: '' });
+  const youRef = useRef(you);
+  youRef.current = you;
+
+  // results
+  const [res, setRes] = useState<Res>({ v: {}, src: {}, ev: {}, ok: {} });
+  const [rewriting, setRewriting] = useState(false);
+  const [saving, setSaving] = useState('');
+  const [savedDraft, setSavedDraft] = useState<string | null>(null);
+  const [dup, setDup] = useState<VinDup | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const touched = useRef<Set<string>>(new Set());
+  const allowLeave = useRef(false);
+
+  // scrolling to a field
+  const scroll = useRef<ScrollView>(null);
+  const content = useRef<View>(null);
+  const boxes = useRef<Record<string, View | null>>({});
+  const inputs = useRef<Record<string, TextInput | null>>({});
+  const vinInput = useRef<TextInput>(null);
+
+  const setPhotos = useCallback((p: Photo[]) => {
+    photosRef.current = p;
+    _setPhotos(p);
+  }, []);
+  const setAi = (a: Findings | null) => {
+    aiRef.current = a;
+    _setAi(a);
+  };
+  const setAiState = (x: AiState) => {
+    aiStateRef.current = x;
+    _setAiState(x);
+  };
+  const setDecoded = (d: VinDecode | null) => {
+    decodedRef.current = d;
+    _setDecoded(d);
+  };
+
+  useEffect(() => {
+    navigation.setOptions({ title: mode === 'video' ? 'Add with Video' : 'Add with AI' });
+  }, [mode, navigation]);
+
+  // keep the screen from being left by accident while there is work on it
+  const dirty = !!vin || photos.length > 0 || !!videoInfo;
+  useEffect(() => {
+    const unsub = navigation.addListener('beforeRemove', (e) => {
+      if (!dirty || allowLeave.current) return;
+      e.preventDefault();
+      Alert.alert('Leave without saving?', 'The VIN, photos and details on this screen will be lost.', [
+        { text: 'Stay', style: 'cancel' },
+        { text: 'Leave', style: 'destructive', onPress: () => navigation.dispatch(e.data.action) },
+      ]);
+    });
+    return unsub;
+  }, [navigation, dirty]);
+
+  const goField = (k: string) => {
+    const box = boxes.current[k];
+    if (!box || !content.current) return;
+    box.measureLayout(
+      content.current,
+      (_x, y) => {
+        scroll.current?.scrollTo({ y: Math.max(0, y - 90), animated: true });
+        setTimeout(() => inputs.current[k]?.focus(), 350);
+      },
+      () => undefined,
+    );
+  };
+
+  /* ---------------- VIN ---------------- */
+  const onVin = (raw: string) => {
+    const v = raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 17);
+    setVin(v);
+    vinRef.current = v;
+    if (/[IOQ]/.test(v)) {
+      setVinHint({ text: 'A VIN never contains I, O or Q. These are usually 1 or 0.', tone: 'bad' });
+      return;
+    }
+    if (v.length < 17) {
+      setVinHint({ text: 'Looks up automatically when all 17 characters are entered.', tone: 'muted' });
+      if (decodedRef.current) {
+        setDecoded(null);
+        setVinNotes([]);
+      }
+      return;
+    }
+    if (!vinOk(v)) setVinHint({ text: 'Check this VIN: the 9th character doesn’t match the rest, which usually means a typo. Looking it up anyway…', tone: 'warn' });
+    else setVinHint({ text: 'Looking up…', tone: 'muted' });
+    void lookupVin(v);
+  };
+
+  const lookupVin = async (v: string) => {
+    setVinBusy(true);
+    setVinNotes([]);
+    try {
+      const d = await decodeVin(v);
+      if (vinRef.current !== v) return;
+      const f = d.fields;
+      if (!f.make || !f.year) {
+        setDecoded(null);
+        setVinNotes([{ tone: 'bad', text: `We couldn’t find this VIN. ${(d.warnings || []).join(' ') || 'Check each character and try again.'}` }]);
+        videoVinFailed();
+        return;
+      }
+      const notes: Note[] = [];
+      if (!d.clean && d.warnings.length) notes.push({ tone: 'warn', text: `The database flagged this VIN: ${d.warnings.join(' ')}` });
+      // no vehicle summary line here: the decoded fields are listed in the "fields decoded" card below
+      setVinNotes(notes);
+      setVinHint({ text: '', tone: 'muted' });
+      setDecoded(d);
+      if (modeRef.current === 'video') await videoAfterVin(d);
+    } catch (e) {
+      if (vinRef.current === v) {
+        setVinNotes([{ tone: 'bad', text: (e as Error).message }]);
+        videoVinFailed();
+      }
+    } finally {
+      setVinBusy(false);
+    }
+  };
+  /** video: the VIN from the video could not be looked up — the form still opens (AI has read the video) */
+  const videoVinFailed = () => {
+    if (modeRef.current !== 'video' || !aiRef.current) return;
+    vstep('vin', 'err', 'The VIN could not be looked up. Check it below.');
+    if (aiStateRef.current === 'running') setAiState('done');
+  };
+
+  /* ---------------- photos + AI (starts by itself) ---------------- */
+  const addAssets = (assets: ImagePicker.ImagePickerAsset[]) => {
+    const room = MAX_PHOTOS - photosRef.current.length;
+    if (assets.length > room) Alert.alert('Photo limit', `A vehicle can have up to ${MAX_PHOTOS} photos.`);
+    const add: Photo[] = assets.slice(0, Math.max(0, room)).map((a) => ({ id: nextPhotoId(), uri: a.uri, width: a.width, height: a.height, name: a.fileName, mimeType: a.mimeType, angle: null, quality: null }));
+    if (!add.length) return;
+    manualOrder.current = false;
+    setPhotos([...photosRef.current, ...add]);
+  };
+  const changePhotos = (p: Photo[]) => {
+    manualOrder.current = true;
+    setPhotos(p);
+  };
+
+  const pick = async (from: 'camera' | 'library', kind: 'images' | 'videos') => {
+    const perm = from === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert(from === 'camera' ? 'Camera access needed' : 'Photo access needed', `Allow ${from === 'camera' ? 'camera' : 'photo'} access in your phone settings.`);
+      return;
+    }
+    const r =
+      from === 'camera'
+        ? await ImagePicker.launchCameraAsync(kind === 'images' ? { mediaTypes: ['images'], quality: 0.85 } : { mediaTypes: ['videos'], videoMaxDuration: 180 })
+        : await ImagePicker.launchImageLibraryAsync(
+            kind === 'images' ? { mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: MAX_PHOTOS, orderedSelection: true, quality: 0.85 } : { mediaTypes: ['videos'] },
+          );
+    if (r.canceled || !r.assets?.length) return;
+    if (kind === 'images') addAssets(r.assets);
+    else void handleVideo(r.assets[0]);
+  };
+
+  const photoKey = useMemo(() => photos.map((p) => p.id).sort((a, b) => a - b).join(','), [photos]);
+
+  const runAI = useCallback(async () => {
+    const d = decodedRef.current;
+    if (!d) return;
+    const ver = ++aiVer.current;
+    const key = `${vinRef.current}|${photosRef.current.map((p) => p.id).sort((a, b) => a - b).join(',')}`;
+    setAiState('running');
+    setAiErr('');
+    const sent = photosRef.current.slice(0, MAX_AI_PHOTOS);
+    sentIds.current = sent.map((p) => p.id);
+    const t0 = Date.now();
+    try {
+      // small copies for the AI (made once per photo)
+      const data = new Map<number, string>();
+      for (const p of sent) data.set(p.id, p.data || (await shrink(p.uri, p.width, p.height, 512, 0.8)));
+      if (ver !== aiVer.current) return;
+      const f = d.fields;
+      const r = await aiPost<{ findings: Findings }>('analyze', {
+        vehicle: { year: f.year, make: f.make, model: f.model, trim: f.trim, body: f.body },
+        images: sent.map((p) => ({ media_type: 'image/jpeg', data: data.get(p.id) })),
+      });
+      if (ver !== aiVer.current) return;
+      const labels = new Map<number, { angle: string; quality: number }>();
+      (r.findings.photos || []).forEach((x) => {
+        const p = sent[x.n - 1];
+        if (p) labels.set(p.id, x);
+      });
+      let next: Photo[] = photosRef.current.map((p) => {
+        const l = labels.get(p.id);
+        return { ...p, data: p.data || data.get(p.id), ...(l ? { angle: l.angle, quality: l.quality } : {}) };
+      });
+      const coverP = r.findings.best_cover_photo ? sent[r.findings.best_cover_photo - 1] : null;
+      if (!manualOrder.current) next = arrangePhotos(next, coverP ? coverP.id : null);
+      setPhotos(next);
+      setAi(r.findings);
+      setAiMs(Date.now() - t0);
+      setAiState('done');
+      lastRun.current = key;
+    } catch (e) {
+      if (ver !== aiVer.current) return;
+      setAiState('error');
+      setAiErr((e as Error).message);
+    }
+  }, [setPhotos]);
+
+  useEffect(() => {
+    if (mode === 'video') return;
+    if (!decoded || !photos.length || aiOff) {
+      aiVer.current++;
+      setAiState('idle');
+      setAi(null);
+      lastRun.current = '';
+      return;
+    }
+    if (lastRun.current === `${vinRef.current}|${photoKey}` && aiStateRef.current === 'done') return;
+    setAiState('waiting');
+    const t = setTimeout(() => void runAI(), 600);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [decoded, photoKey, mode, aiOff]);
+
+  /* ---------------- mode ---------------- */
+  const setMode = (m: Mode) => {
+    if (modeRef.current === m) return;
+    if (m === 'video' && !canVideo) return;
+    modeRef.current = m;
+    _setMode(m);
+    aiVer.current++;
+    setPhotos([]);
+    uploaded.current.clear();
+    framesRef.current = [];
+    setVideoInfo(null);
+    setAi(null);
+    setAiState('idle');
+    setAiErr('');
+    setVsteps({});
+    setVNotes([]);
+    setVDone(false);
+    lastRun.current = '';
+    touched.current.clear();
+    setFormOpen(!!decodedRef.current);
+  };
+
+  /* ---------------- walkaround video ---------------- */
+  const vstep = (key: string, x: StepSt['st'], text?: string) => setVsteps((cur) => ({ ...cur, [key]: { st: x, text: text ?? cur[key]?.text } }));
+
+  const handleVideo = async (a: ImagePicker.ImagePickerAsset) => {
     const durationMs = a.duration || 0;
     if (durationMs && durationMs < MIN_VIDEO_MS) {
       Alert.alert('Video too short', 'Film at least 30 seconds around the car.');
       return;
     }
-    setVideo({ uri: a.uri, name: a.fileName || 'walkaround video', durationMs });
-  };
-
-  const camera = async (kind: 'images' | 'videos') => {
-    const perm = await ImagePicker.requestCameraPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Camera access needed', 'Allow camera access in your phone settings.');
-      return;
-    }
-    const r = await ImagePicker.launchCameraAsync(kind === 'images' ? { mediaTypes: ['images'], quality: 0.85 } : { mediaTypes: ['videos'], videoMaxDuration: 180 });
-    if (r.canceled || !r.assets?.length) return;
-    if (kind === 'images') addPhotos(r.assets);
-    else pickVideo(r.assets[0]);
-  };
-  const library = async (kind: 'images' | 'videos') => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Photo access needed', 'Allow photo access in your phone settings.');
-      return;
-    }
-    const r = await ImagePicker.launchImageLibraryAsync(
-      kind === 'images' ? { mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: MAX_AI_PHOTOS, orderedSelection: true, quality: 0.85 } : { mediaTypes: ['videos'] },
-    );
-    if (r.canceled || !r.assets?.length) return;
-    if (kind === 'images') addPhotos(r.assets);
-    else pickVideo(r.assets[0]);
-  };
-
-  const analyze = async () => {
-    setBusy(true);
-    setError('');
-    setSteps({});
+    const name = a.fileName || 'Walkaround video';
+    setVideoInfo({ name, durationMs });
+    setVsteps({});
+    setVNotes([]);
+    setVDone(false);
+    setPhotos([]);
+    uploaded.current.clear();
+    setAi(null);
+    setAiState('running');
+    setAiErr('');
     try {
-      const r = await runAiExtraction({ photos, video, vin, dealership: dealership?.name || '', canVideo }, (k, s) => setSteps((cur) => ({ ...cur, [k]: s })));
+      vstep('read', 'ok', `Opened your video${durationMs ? ` (${clock(durationMs)})` : ''}`);
+      vstep('frames', 'run');
+      const frames = await extractFrames({ uri: a.uri, name, durationMs }, (d, t) => vstep('frames', 'run', `Looking through your video (${d} of ${t} moments)`));
+      framesRef.current = frames;
+      vstep('frames', 'ok', `Took ${frames.length} still pictures from your ${Math.round(durationMs / 1000)} s video for AI`);
+      vstep('audio', 'skip', 'The sound isn’t read on the phone. Type anything buyers should know in “Only you can answer these”.');
+      vstep('ai', 'run');
+      const r = await analyzeVideoInParts(frames, (d, t) => vstep('ai', 'run', `AI is reading the video (${d} of ${t} parts done)`));
+      setAi(r.findings);
+      vstep('ai', 'ok', `AI read the video${r.missed ? ` (${r.missed} part${r.missed > 1 ? 's' : ''} skipped: AI was busy)` : ''}`);
+      // close-ups of the VIN and the odometer go to the AI while the listing photos are chosen
+      vstep('close', 'run');
+      const clP: Promise<Closeups | null> = readCloseups(frames, r.findings).catch(() => null);
+      vstep('photos', 'run');
+      const chosen = videoPhotos(frames, r.findings);
+      manualOrder.current = false;
+      setPhotos(chosen);
+      vstep('photos', 'ok', `${chosen.length} photos chosen and arranged, best cover first`);
+      const cl = await clP;
+      const f: Findings = { ...(aiRef.current || r.findings) };
+      const v1 = f.vin_in_video || { value: null, confidence: 'low', evidence: '' };
+      let found: string | null = null;
+      let vinWarn = '';
+      if (cl?.vin?.valid) found = cl.vin.value;
+      else if (vinOk(v1.value)) found = String(v1.value).toUpperCase();
+      else {
+        const guess = cl?.vin?.value || v1.value;
+        if (guess) {
+          found = String(guess).toUpperCase().replace(/[^A-Z0-9]/g, '');
+          vinWarn = 'The VIN was hard to read, so one character may be wrong. Please compare it with the sticker.';
+        }
+      }
+      if (cl?.odometer_miles?.value) f.odometer_miles = { value: cl.odometer_miles.value, confidence: cl.odometer_miles.confidence, evidence: 'Close-up of the dashboard in your video' };
+      setAi(f);
+      const odo = f.odometer_miles?.value;
+      vstep('close', found || odo ? 'ok' : 'err', [found ? `VIN read${vinWarn ? ' (please check it)' : ''}` : 'VIN not readable', odo ? 'mileage read' : 'mileage not readable'].join(', '));
+      const sn = f.spoken_notes || [];
+      if (sn.length && !youRef.current.notes.trim()) setYou((y) => ({ ...y, notes: `${sn.join('. ')}.` }));
+      const notes: Note[] = [
+        {
+          tone: 'ok',
+          text: `Found in your video: ${[f.seen_vehicle || null, found ? 'VIN' : null, odo ? `${Number(odo).toLocaleString()} mi` : null, f.exterior_color?.value ? `${f.exterior_color.value} paint` : null, `${chosen.length} photos`]
+            .filter(Boolean)
+            .join(' · ')}`,
+        },
+      ];
+      if (vinWarn) notes.push({ tone: 'warn', text: vinWarn });
+      if (!odo) notes.push({ tone: 'info', text: 'The mileage couldn’t be read. Type it in the form below. Tip: film the dashboard for 3 seconds with the car switched on.' });
+      setVNotes(notes);
+      setVDone(true);
+      if (found && found.length === 17) {
+        vstep('vin', 'run');
+        onVin(found);
+      } else {
+        vstep('vin', 'err', 'VIN not readable in the video. Please type it below.');
+        setAiState('done');
+        setTimeout(() => vinInput.current?.focus(), 300);
+      }
       notify(true);
-      setResult(r);
     } catch (e) {
       notify(false);
-      setError((e as Error).message || 'The AI could not read these pictures.');
-    } finally {
-      setBusy(false);
+      setAiState('error');
+      setAiErr((e as Error).message);
+      setVsteps((cur) => Object.fromEntries(Object.entries(cur).map(([k, x]) => [k, x.st === 'run' ? { ...x, st: 'err' as const } : x])));
+      setVNotes([{ tone: 'bad', text: (e as Error).message || 'The video could not be read.' }]);
     }
   };
 
-  // POST /dealer/vehicles — the same save as the manual form
-  const create = useMutation({
-    mutationFn: (d: VehicleDraft) => api<Vehicle>('/dealer/vehicles', { method: 'POST', body: toBody(d) }),
-    onSuccess: (v) => {
+  /** video: once the VIN is known — compare with what was seen, and write the description */
+  const videoAfterVin = async (d: VinDecode) => {
+    const a = aiRef.current;
+    if (!a) return;
+    const f = d.fields;
+    vstep('vin', 'ok', `VIN found: ${[f.year, f.make, f.model].join(' ')}`);
+    const seen = String(a.seen_vehicle || '').toLowerCase();
+    setAi({
+      ...a,
+      vehicle_matches_vin:
+        seen && f.make && !seen.includes(f.make.toLowerCase()) ? { status: 'mismatch', note: `The video looks like a ${a.seen_vehicle}, but the VIN is a ${f.make} ${f.model}.` } : { status: 'match', note: '' },
+    });
+    setAiState('running');
+    const facts = {
+      dealership: dealer, Year: f.year, Make: f.make, Model: f.model, Trim: f.trim, 'Body style': f.body, Engine: f.engine, Drivetrain: f.drive, 'Fuel type': f.fuel,
+      'Exterior color': a.exterior_color?.value, 'Interior color': a.interior_color?.value, 'Interior material': a.interior_material?.value,
+      Transmission: f.trans || a.transmission?.value || '',
+      Features: (a.features || []).filter((x) => x.confidence !== 'low').map((x) => x.name),
+    };
+    try {
+      const r = await aiPost<{ text: string }>('write-description', { facts });
+      setAi({ ...(aiRef.current as Findings), description: r.text });
+    } catch {
+      setAi({ ...(aiRef.current as Findings), description: '' });
+    }
+    setAiState('done');
+  };
+
+  /* ---------------- the full form (opens by itself) ---------------- */
+  const buildResults = () => {
+    const d = decodedRef.current;
+    const f: Record<string, string | undefined> = d?.fields || {};
+    const a = aiRef.current;
+    const y = youRef.current;
+    const Rs: Res = { v: {}, src: {}, ev: {}, ok: {} };
+    const set = (k: string, val: unknown, src: string, ev?: string) => {
+      Rs.v[k] = val == null ? '' : String(val);
+      Rs.src[k] = Rs.v[k] ? src : REQUIRED.includes(k) && ['vin', 'ai', 'unsure'].includes(src) ? 'miss' : '';
+      if (ev) Rs.ev[k] = ev;
+    };
+    const aiSet = (k: string, x: Findings['exterior_color'], fmt?: (v: string | number) => string) => {
+      if (x && x.value != null && x.value !== '') set(k, fmt ? fmt(x.value) : x.value, x.confidence === 'high' ? 'ai' : 'unsure', x.evidence);
+      else {
+        Rs.v[k] = '';
+        Rs.src[k] = REQUIRED.includes(k) ? 'miss' : '';
+        Rs.ev[k] = x && x.evidence && x.evidence !== 'not visible' ? x.evidence : 'Not visible in the photos. Please enter it.';
+      }
+    };
+    (['year', 'make', 'model', 'trim', 'vtype', 'body', 'engine', 'hp', 'fuel', 'drive', 'trans', 'doors', 'seats'] as const).forEach((k) => set(k, f[k], 'vin'));
+    if (Rs.v.body) Rs.v.body = normBodyStyle(Rs.v.body);
+    ['trim', 'trans', 'body'].forEach((k) => {
+      if (!Rs.v[k]) Rs.ev[k] = d ? 'Not in the VIN record. Please choose it.' : 'Please choose it.';
+    });
+    set('vin', vinRef.current, 'you');
+    // the dealer's own stock number: typed in, never generated
+    Rs.v.stock = '';
+    Rs.src.stock = 'miss';
+    Rs.ev.stock = 'Enter your own stock number.';
+    set('price', String(y.price || '').replace(/[^0-9.]/g, ''), 'you');
+    set('condition', y.condition, 'you');
+    set('cpo', y.cpo, 'you');
+    set('owners', y.owners, 'you');
+    set('accidents', y.accidents, 'you');
+    ['fee', 'msrp', 'badge', 'mpg', 'tank'].forEach((k) => set(k, '', ''));
+    const vinSafety = d?.safety || [];
+    if (a) {
+      aiSet('ext', a.exterior_color);
+      aiSet('int', a.interior_color);
+      aiSet('itype', a.interior_material);
+      if (!Rs.v.trans && a.transmission?.value) aiSet('trans', a.transmission); // the VIN record often leaves it out
+      aiSet('mileage', a.odometer_miles, (v) => String(v).replace(/[^0-9]/g, ''));
+      const feats = (a.features || []).filter((x) => x.confidence !== 'low').map((x) => x.name);
+      set('options', feats.join('\n'), feats.length ? 'ai' : '', (a.features || []).map((x) => `${x.name} (${x.evidence})`).join(' · '));
+      const aiSafe = (a.safety_features || []).filter((x) => x.confidence !== 'low').map((x) => x.name);
+      const safe = vinSafety.slice();
+      aiSafe.forEach((n) => {
+        if (!safe.some((x) => x.toLowerCase() === n.toLowerCase())) safe.push(n);
+      });
+      set('safety', safe.join('\n'), aiSafe.length ? 'ai' : safe.length ? 'vin' : '', vinSafety.length ? `${vinSafety.length} from the official VIN record${aiSafe.length ? `, ${aiSafe.length} seen by AI` : ''}` : '');
+      set(
+        'description',
+        (a.description || '') + (y.notes ? ` ${y.notes}` : ''),
+        a.description ? 'ai' : 'miss',
+        a.description ? `Written from the VIN record and the ${modeRef.current === 'video' ? 'video' : 'photos'}${y.notes ? ', plus your notes' : ''}.` : 'Please write a short description.',
+      );
+    } else {
+      ['ext', 'int', 'itype', 'mileage'].forEach((k) => {
+        Rs.v[k] = '';
+        Rs.src[k] = REQUIRED.includes(k) ? 'miss' : '';
+        Rs.ev[k] = 'No AI reading. Please enter it.';
+      });
+      set('options', '', '');
+      set('safety', vinSafety.join('\n'), vinSafety.length ? 'vin' : '');
+      set('description', y.notes || '', y.notes ? 'you' : 'miss', y.notes ? '' : 'Please write a short description.');
+    }
+    // AI's "Photo 3" refers to the order sent; show the number the photo has now
+    if (modeRef.current !== 'video' && sentIds.current.length)
+      Object.keys(Rs.ev).forEach((k) => {
+        if (Rs.ev[k])
+          Rs.ev[k] = String(Rs.ev[k]).replace(/Photo (\d+)/gi, (m, n) => {
+            const id = sentIds.current[Number(n) - 1];
+            const i = photosRef.current.findIndex((p) => p.id === id);
+            return i >= 0 ? `Photo ${i + 1}` : m;
+          });
+      });
+    const name = [Rs.v.year, Rs.v.make, Rs.v.model, Rs.v.trim].filter(Boolean).join(' ');
+    set('seoTitle', name ? `${name} for sale | ${dealer}` : '', 'auto');
+    set('slug', slugify(name), 'auto');
+    // what the dealer already changed in the form stays as they typed it
+    setRes((P) => {
+      for (const k of touched.current) {
+        if (!(k in P.v)) continue;
+        Rs.v[k] = P.v[k];
+        Rs.src[k] = P.src[k];
+        if (P.ev[k] !== undefined) Rs.ev[k] = P.ev[k];
+        else delete Rs.ev[k];
+        if (P.ok[k]) Rs.ok[k] = true;
+      }
+      return Rs;
+    });
+  };
+
+  // open the full form as soon as the VIN is decoded or AI has read the video
+  useEffect(() => {
+    if (decoded || (mode === 'video' && vDone)) setFormOpen(true);
+  }, [decoded, vDone, mode]);
+  // and keep it filled in: new VIN / AI results and the "Only you" answers flow in (changed fields are kept)
+  useEffect(() => {
+    if (formOpen) buildResults();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formOpen, decoded, ai, aiState, you]);
+
+  // duplicate VIN (exact, trimmed, upper-case) — the VIN typed at the top, or the one in the form once it is open
+  const formVin = normVin(formOpen && touched.current.has('vin') ? res.v.vin : vin);
+  useEffect(() => {
+    if (formVin.length !== 17) {
+      setDup(null);
+      return;
+    }
+    let live = true;
+    const t = setTimeout(() => void checkVin(formVin, savedDraft || undefined).then((r) => live && setDup(r)), 250);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [formVin, savedDraft]);
+
+  /* ---------------- form values ---------------- */
+  const setField = (k: string, val: string) => {
+    // price and history are the "Only you can answer these" answers: one value, shown in both places
+    if (YOU_KEYS[k]) setYou((y) => ({ ...y, [YOU_KEYS[k]]: val }));
+    else touched.current.add(k);
+    setRes((Rs) => {
+      const src = { ...Rs.src };
+      const ev = { ...Rs.ev };
+      const ok = { ...Rs.ok };
+      if (src[k] === 'miss' && val.trim()) {
+        src[k] = 'you';
+        ev[k] = '';
+      }
+      if (src[k] === 'unsure') ok[k] = true; // touching it counts as checked
+      return { v: { ...Rs.v, [k]: val }, src, ev, ok };
+    });
+  };
+
+  const missingReq = (() => {
+    const m = REQUIRED.filter((k) => !String(res.v[k] || '').trim());
+    if (res.v.vin && res.v.vin.length !== 17 && !m.includes('vin')) m.push('vin');
+    if (res.v.price && !(Number(res.v.price) > 0) && !m.includes('price')) m.push('price');
+    if (photos.length === 0) m.push('photos');
+    return m;
+  })();
+  const toCheck = Object.keys(res.src).filter((k) => res.src[k] === 'unsure' && !res.ok[k] && res.v[k]);
+
+  const rewriteDesc = async () => {
+    setRewriting(true);
+    const facts: Record<string, unknown> = { dealership: dealer };
+    ['year', 'make', 'model', 'trim', 'body', 'engine', 'fuel', 'drive', 'trans', 'ext', 'int', 'itype', 'condition', 'cpo', 'owners', 'accidents'].forEach((k) => {
+      if (res.v[k]) facts[LABEL[k]] = res.v[k];
+    });
+    facts.Features = lines(res.v.options);
+    facts['Safety features'] = lines(res.v.safety);
+    if (you.notes) facts['Dealer notes'] = you.notes;
+    try {
+      const r = await aiPost<{ text: string }>('write-description', { facts });
+      touched.current.add('description');
+      setRes((Rs) => ({ ...Rs, v: { ...Rs.v, description: r.text }, src: { ...Rs.src, description: 'ai' }, ev: { ...Rs.ev, description: '' } }));
       notify(true);
+    } catch (e) {
+      notify(false);
+      Alert.alert('The description was not rewritten', (e as Error).message);
+    } finally {
+      setRewriting(false);
+    }
+  };
+
+  /* ---------------- save ---------------- */
+  /** the same body as the web portal (POST /dealer/vehicles, PATCH /dealer/vehicles/:id) */
+  const vehicleBody = (status: 'PUBLISHED' | 'DRAFT', images: string[]) => {
+    const v = res.v;
+    const feats = lines(v.options);
+    if (v.itype && !feats.some((x) => x.toLowerCase().includes(v.itype.toLowerCase()))) feats.push(`${v.itype} seats`);
+    const body: Record<string, unknown> = {
+      status,
+      year: v.year ? Number(v.year) : null,
+      make: v.make, model: v.model, trim: v.trim, vehicleType: v.vtype, bodyStyle: v.body, condition: v.condition || 'Used', certified: v.cpo === 'Yes',
+      price: v.price, processingFee: v.fee, msrp: v.msrp, mileage: v.mileage, vin: String(v.vin || '').toUpperCase().trim(), stockNumber: v.stock, dealLabel: v.badge,
+      exteriorColor: v.ext, interiorColor: v.int, transmission: v.trans, drivetrain: v.drive, fuelType: v.fuel, engine: v.engine, horsepower: v.hp,
+      mpg: v.mpg, fuelTank: v.tank, doors: v.doors, seats: v.seats, owners: v.owners, accidents: v.accidents,
+      description: v.description, features: feats, safetyFeatures: lines(v.safety),
+      title: [v.year, v.make, v.model, v.trim].filter(Boolean).join(' '), metaTitle: v.seoTitle, images, featured: false,
+    };
+    if (String(v.slug || '').trim()) body.slug = slugify(v.slug);
+    return body;
+  };
+
+  /** POST /dealer/media, 3 at a time, in order; photos already uploaded by an earlier try are not sent again */
+  const uploadAll = async (): Promise<string[]> => {
+    const list = photosRef.current;
+    let done = list.filter((p) => uploaded.current.has(p.id)).length;
+    let failed = 0;
+    setSaving(`Uploading photos (${done} of ${list.length})…`);
+    for (let i = 0; i < list.length; i += 3) {
+      await Promise.all(
+        list.slice(i, i + 3).map(async (p, k) => {
+          if (uploaded.current.has(p.id)) return;
+          try {
+            const f = await uploadPhoto({ uri: p.uri, name: p.name || `photo-${i + k + 1}.jpg`, mimeType: p.mimeType || 'image/jpeg' });
+            uploaded.current.set(p.id, f.url);
+            setSaving(`Uploading photos (${++done} of ${list.length})…`);
+          } catch {
+            failed++;
+          }
+        }),
+      );
+    }
+    if (failed) throw new Error(`${failed} photo${failed > 1 ? 's' : ''} could not be uploaded. Check your connection and tap the button again (the others are kept).`);
+    return list.map((p) => uploaded.current.get(p.id) as string);
+  };
+
+  const save = async (status: 'PUBLISHED' | 'DRAFT') => {
+    // nothing is required to save or publish: only something to recognise the vehicle by
+    if (!res.v.make && !res.v.model && !res.v.vin) {
+      notify(false);
+      Alert.alert('Add a make, model or VIN', 'Enter at least a make, model or VIN.');
+      goField('make');
+      return;
+    }
+    // duplicate VIN: never saved twice (in the inventory or already sold)
+    const finalVin = normVin(res.v.vin);
+    const again = dup || (finalVin.length === 17 ? await checkVin(finalVin, savedDraft || undefined) : null);
+    if (again && again.vehicle.id !== savedDraft) {
+      setDup(again);
+      notify(false);
+      Alert.alert('Duplicate VIN', again.message);
+      goField('vin');
+      return;
+    }
+    try {
+      let images: string[] = [];
+      if (savedDraft) {
+        // a draft was saved already: update it instead of making a second copy
+        setSaving('Saving…');
+        images = (await api<Vehicle>(`/dealer/vehicles/${savedDraft}`)).images || [];
+      } else if (photosRef.current.length) images = await uploadAll();
+      setSaving(status === 'PUBLISHED' ? 'Publishing…' : 'Saving draft…');
+      const body = vehicleBody(status, images);
+      const out = savedDraft
+        ? await api<Vehicle>(`/dealer/vehicles/${savedDraft}`, { method: 'PATCH', body })
+        : await api<Vehicle>('/dealer/vehicles', { method: 'POST', body });
       void qc.invalidateQueries({ queryKey: ['vehicles'] });
       void qc.invalidateQueries({ queryKey: ['dashboard'] });
       void qc.invalidateQueries({ queryKey: ['cg-monitor'] });
-      router.replace({ pathname: '/vehicle/[id]', params: { id: v.id } });
-    },
-    onError: (e) => {
+      notify(true);
+      if (status === 'DRAFT') {
+        setSavedDraft(out.id);
+        Alert.alert('Saved as a draft', 'It isn’t on your website yet. Publish it when you are ready.');
+        return;
+      }
+      allowLeave.current = true;
+      const open = () => router.replace({ pathname: '/vehicle/[id]', params: { id: out.id } });
+      if (me?.tenant?.features?.facebook === false) {
+        open();
+        return;
+      }
+      Alert.alert('Vehicle published', 'It is on your website now. Post it on Facebook too?', [
+        { text: 'Not now', style: 'cancel', onPress: open },
+        {
+          text: 'Post on Facebook',
+          onPress: () => {
+            open();
+            setTimeout(() => router.push({ pathname: '/(tabs)/facebook', params: { vehicleId: out.id } }), 50);
+          },
+        },
+      ]);
+    } catch (e) {
       notify(false);
       Alert.alert('Could not save the vehicle', (e as Error).message);
-    },
-  });
+    } finally {
+      setSaving('');
+    }
+  };
 
-  // review: the normal Add Vehicle form, filled in, with the uploaded photos attached
-  if (result) {
-    return <VehicleForm initial={result.draft} aiFields={result.aiFields} aiNotes={result.notes} submitLabel="Save Vehicle" saving={create.isPending} onSubmit={(d) => create.mutate(d)} />;
-  }
+  /* ---------------- decoded summary ---------------- */
+  /** fields filled in by the VIN record or AI (not by the dealer), in form order — names only */
+  const decodedItems: DecodedItem[] = FORM_KEYS.filter((k) => FILLED_BY[res.src[k]] && String(res.v[k] || '').trim()).map((k) => ({ key: k, label: LABEL[k], src: FILLED_BY[res.src[k]] }));
+  const emptyCount = FORM_KEYS.filter((k) => !String(res.v[k] || '').trim()).length;
+  const aiBusy = aiState === 'running' || aiState === 'waiting';
 
-  const shown = STEP_ORDER.filter((k) => steps[k]);
-  const ready = photos.length > 0 || !!video;
+  /* ================================ render ================================ */
+  const aiBar = (() => {
+    const n = photos.length;
+    if (mode === 'video') return n ? <Text style={[st.bar, st.barMuted]}>🎥 {n} photos taken from your video and arranged in the best order. Use ◀ ▶ or ★ to change it.</Text> : null;
+    if (!n) return null;
+    if (aiOff) return <Text style={[st.bar, st.barMuted]}>AI is off, so the photos are not read. Fill in colors, interior and mileage yourself.</Text>;
+    if (!decoded) return <Text style={[st.bar, st.barMuted]}>✨ AI will read and arrange the photos as soon as the VIN is found.</Text>;
+    if (aiState === 'waiting' || aiState === 'running')
+      return (
+        <View style={[st.barRow, { backgroundColor: '#F1EDFF' }]}>
+          <ActivityIndicator size="small" color="#5B3FD6" />
+          <Text style={[st.barText, { color: '#5B3FD6' }]}>
+            AI is reading and arranging {Math.min(n, MAX_AI_PHOTOS)} photo{n > 1 ? 's' : ''}… you can carry on below.
+          </Text>
+        </View>
+      );
+    if (aiState === 'error')
+      return (
+        <View style={{ marginTop: 10 }}>
+          <Notice tone="bad">{aiErr || 'AI could not read the photos.'}</Notice>
+          <Button small variant="secondary" title="Try again" onPress={() => void runAI()} />
+        </View>
+      );
+    if (aiState === 'done' && ai)
+      return (
+        <>
+          <Text style={[st.bar, { backgroundColor: '#E8F7EE', color: '#15803D' }]}>
+            ✓ Photos read{manualOrder.current ? '' : ' and arranged (best cover first)'} in {(aiMs / 1000).toFixed(1)} s. Use ◀ ▶ or ★ to change the order.
+          </Text>
+          {n > MAX_AI_PHOTOS ? <Notice tone="info">{`AI read the first ${MAX_AI_PHOTOS} photos; the other ${n - MAX_AI_PHOTOS} are kept.`}</Notice> : null}
+        </>
+      );
+    return null;
+  })();
+
+  const fieldBox = (fd: FieldDef) => {
+    const [k, label, req, tip, pre, suf, size, kind] = fd;
+    const src = res.src[k];
+    const val = res.v[k] || '';
+    const unsure = src === 'unsure' && !res.ok[k];
+    const miss = src === 'miss';
+    const chip = src && SRC_CHIP[src] ? (
+      <View style={[st.chip, { backgroundColor: SRC_CHIP[src][0] }]}>
+        <Text style={[st.chipText, { color: SRC_CHIP[src][1] }]}>{SRC_CHIP[src][2]}</Text>
+      </View>
+    ) : null;
+    const full = !!size || kind === 'area';
+    const border = unsure ? { borderColor: '#F59E0B' } : miss ? { borderColor: '#FCA5A5' } : null;
+    let input: React.ReactNode;
+    if (OPT[k]) input = <Select dense value={val} options={OPT[k]} onChange={(x) => setField(k, x)} title={label} placeholder="Choose…" allowEmpty />;
+    else if (kind === 'area')
+      input = (
+        <Input
+          ref={(r) => {
+            inputs.current[k] = r;
+          }}
+          dense
+          multiline
+          value={val}
+          onChangeText={(t) => setField(k, t)}
+          style={[k === 'description' ? { minHeight: 150 } : { minHeight: 96 }, border]}
+        />
+      );
+    else
+      input = (
+        <View style={[st.affix, border]}>
+          {pre ? <Text style={st.pre}>{pre}</Text> : null}
+          <TextInput
+            ref={(r) => {
+              inputs.current[k] = r;
+            }}
+            value={val}
+            onChangeText={(t) => setField(k, k === 'vin' ? t.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 17) : t)}
+            style={[st.affixInput, k === 'vin' && st.mono]}
+            placeholderTextColor={C.faint}
+            maxLength={k === 'vin' ? 17 : k === 'year' ? 4 : undefined}
+            autoCapitalize={k === 'vin' || k === 'stock' ? 'characters' : 'sentences'}
+            autoCorrect={false}
+            keyboardType={pre === '$' ? 'decimal-pad' : ['year', 'mileage', 'doors', 'seats', 'owners', 'accidents', 'hp'].includes(k) ? 'number-pad' : 'default'}
+          />
+          {suf ? <Text style={st.suf}>{suf}</Text> : null}
+        </View>
+      );
+    const showEv = !!res.ev[k] && (unsure || miss || k === 'safety');
+    return (
+      <Cell key={k} full={full}>
+        <View
+          ref={(r) => {
+            boxes.current[k] = r;
+          }}
+          collapsable={false}
+        >
+          <Field dense label={label} required={!!req} tag={chip}>
+            {input}
+          </Field>
+          {showEv ? <Text style={[st.ev, miss && { color: C.bad }]}>{res.ev[k]}</Text> : null}
+          {!showEv && full && k !== 'vin' ? <Text style={st.tip}>{tip}</Text> : null}
+          {k === 'vin' && dup ? <Text style={[st.ev, { color: C.bad, fontWeight: '700' }]}>{dup.message}</Text> : null}
+          {k === 'description' ? (
+            <Button
+              small
+              variant="secondary"
+              title={rewriting ? 'Writing…' : '✨ Rewrite with the final details'}
+              loading={rewriting}
+              disabled={rewriting || aiOff}
+              onPress={() => void rewriteDesc()}
+              style={{ marginTop: -4, marginBottom: 12 }}
+            />
+          ) : null}
+        </View>
+      </Cell>
+    );
+  };
+
+  const vinStepN = mode === 'video' ? 2 : 1;
+  const youStepN = mode === 'video' ? (photos.length ? 4 : 3) : 3;
+  const hintColor = vinHint.tone === 'bad' ? C.bad : vinHint.tone === 'warn' ? '#92400E' : C.muted;
 
   return (
-    <Screen>
-      <Card>
-        <SectionTitle right={<Text style={st.count}>{photos.length} / {MAX_AI_PHOTOS}</Text>}>Photos</SectionTitle>
-        <Text style={st.help}>Exterior from every side, the interior, the VIN sticker (driver door) and the odometer.</Text>
-        <View style={st.row}>
-          <Button title="Take Photo" icon={<Camera size={18} color="#FFFFFF" />} onPress={() => void camera('images')} disabled={busy} style={{ flex: 1 }} />
-          <Button title="Gallery" variant="secondary" icon={<Images size={18} color={C.ink} />} onPress={() => void library('images')} disabled={busy} style={{ flex: 1 }} />
-        </View>
-        {photos.length ? (
-          <View style={st.grid}>
-            {photos.map((p, i) => (
-              <View key={p.key} style={st.cell}>
-                <Image source={{ uri: p.uri }} style={st.thumb} />
-                <View style={st.num}>
-                  <Text style={st.numText}>{i + 1}</Text>
-                </View>
-                {!busy ? (
-                  <Pressable
-                    hitSlop={8}
-                    style={st.del}
-                    accessibilityLabel="Remove photo"
-                    onPress={() => {
-                      tap();
-                      setPhotos((cur) => cur.filter((x) => x.key !== p.key));
-                    }}
-                  >
-                    <X size={14} color="#FFFFFF" />
-                  </Pressable>
-                ) : null}
-              </View>
-            ))}
-          </View>
-        ) : null}
-      </Card>
-
-      <Card>
-        <SectionTitle>Walkaround video</SectionTitle>
-        <Text style={st.help}>30 seconds to 3 minutes: walk around the car, then film the interior, the dashboard and the VIN sticker. Still pictures are taken from it on your phone; the video itself is not uploaded.</Text>
-        {!canVideo ? <Notice tone="warn">The AI on this server cannot read videos (it needs Gemini, OpenRouter or Qwen). Use photos.</Notice> : null}
-        {video ? (
-          <View style={st.video}>
-            <Film size={22} color={C.primary} />
-            <View style={{ flex: 1 }}>
-              <Text style={st.videoName} numberOfLines={1}>{video.name}</Text>
-              <Text style={st.help}>{video.durationMs ? clock(video.durationMs) : 'length unknown'}</Text>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={90}>
+      <ScrollView ref={scroll} style={ui.screen} contentContainerStyle={ui.screenPad} keyboardShouldPersistTaps="handled">
+        <View ref={content} collapsable={false}>
+          {status ? (
+            <View style={[st.status, { backgroundColor: aiOff ? C.badSoft : '#EDE9FE' }]}>
+              <Text style={[st.statusText, { color: aiOff ? C.bad : '#5B3FD6' }]} numberOfLines={1}>
+                {aiOff ? 'AI is off' : `✨ AI ready${status.model ? ` · ${status.model.split(' · ')[0]}` : ''}`}
+              </Text>
             </View>
-            {!busy ? (
-              <Pressable hitSlop={10} onPress={() => setVideo(null)} accessibilityLabel="Remove video">
-                <X size={20} color={C.muted} />
+          ) : null}
+          {aiOff ? (
+            <View>
+              <Notice tone="warn">
+                {me?.tenant?.features?.ai === false
+                  ? 'AI is not switched on for your dealership. The VIN lookup still works, but photos and videos can’t be read.'
+                  : 'AI isn’t switched on for this portal yet. The VIN lookup still works, but photos and videos can’t be read. Ask your platform admin to add the AI key (GEMINI_API_KEY) to the server.'}
+              </Notice>
+              {!formOpen ? <Button small variant="secondary" title="Fill in the form yourself" onPress={() => setFormOpen(true)} style={{ marginTop: -6, marginBottom: 14 }} /> : null}
+            </View>
+          ) : null}
+
+          {/* MODE */}
+          <View style={st.modes} accessibilityRole="radiogroup" accessibilityLabel="How do you want to add this vehicle?">
+            <Pressable
+              accessibilityRole="radio"
+              accessibilityState={{ selected: mode === 'photos' }}
+              onPress={() => {
+                tap();
+                setMode('photos');
+              }}
+              style={[st.mode, mode === 'photos' && st.modeOn]}
+            >
+              <Sparkles size={20} color={mode === 'photos' ? '#1D4ED8' : C.muted} />
+              <Text style={st.modeTitle}>Add with AI</Text>
+              <Text style={st.modeText}>Type the VIN, add photos. AI reads them.</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="radio"
+              accessibilityState={{ selected: mode === 'video', disabled: !canVideo }}
+              disabled={!canVideo}
+              onPress={() => {
+                tap();
+                setMode('video');
+              }}
+              style={[st.mode, mode === 'video' && st.modeOnV, !canVideo && { opacity: 0.5 }]}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Video size={20} color={mode === 'video' ? '#7C3AED' : C.muted} />
+                <View style={st.fastest}>
+                  <Text style={st.fastestText}>Fastest</Text>
+                </View>
+              </View>
+              <Text style={st.modeTitle}>Add with Video</Text>
+              <Text style={st.modeText}>{canVideo ? 'One walkaround video. AI finds the VIN, photos and mileage.' : 'Video needs Gemini, OpenRouter or Qwen as the AI.'}</Text>
+            </Pressable>
+          </View>
+
+          {/* VIDEO */}
+          {mode === 'video' ? (
+            <View style={ui.card}>
+              <CardHead n={1} ok={vDone} title="Walkaround video" text="One short video around and inside the car. We take the photos, VIN and mileage from it." />
+              <Pressable onPress={() => setGuideOpen((x) => !x)} style={st.guideHead} accessibilityRole="button">
+                <Text style={st.guideTitle}>How to film (60–90 seconds)</Text>
+                {guideOpen ? <ChevronUp size={18} color="#5B3FD6" /> : <ChevronDown size={18} color="#5B3FD6" />}
               </Pressable>
+              {guideOpen ? (
+                <View style={st.guide}>
+                  <Text style={st.guideLine}>📱 Hold the phone sideways · 🚶 walk slowly · ☀️ sun behind you · ✋ pause 2 s at each stop</Text>
+                  <Text style={st.guideH}>🚗 Outside</Text>
+                  <Text style={st.guideLine}>1. Stand 2–3 m (8–10 ft) away so the whole car fits, phone at chest height.</Text>
+                  <Text style={st.guideLine}>2. Start at the front-left corner (usually the cover photo), then walk all the way around.</Text>
+                  <Text style={st.guideLine}>3. Step in to 1 m (3 ft) for one wheel and any scratch or dent.</Text>
+                  <Text style={st.guideH}>🪑 Inside</Text>
+                  <Text style={st.guideLine}>4. Film the VIN sticker on the driver door frame from 15–20 cm (6–8 in). Hold still 3 s.</Text>
+                  <Text style={st.guideLine}>5. Dashboard and front seats, then switch the car on and film the mileage up close. Hold still 3 s.</Text>
+                  <Text style={st.guideLine}>6. Back seats and the trunk (and the engine if you like).</Text>
+                </View>
+              ) : null}
+              {videoInfo ? (
+                <View style={st.video}>
+                  <Film size={22} color="#7C3AED" />
+                  <View style={{ flex: 1 }}>
+                    <Text style={st.videoName} numberOfLines={1}>
+                      {videoInfo.name}
+                    </Text>
+                    <Text style={st.small}>{videoInfo.durationMs ? clock(videoInfo.durationMs) : 'length unknown'}</Text>
+                  </View>
+                </View>
+              ) : null}
+              <View style={st.row}>
+                <Button title={videoInfo ? 'Record again' : 'Record video'} icon={<Video size={18} color="#FFFFFF" />} onPress={() => void pick('camera', 'videos')} disabled={!canVideo || aiBusy} style={{ flex: 1 }} />
+                <Button title="Choose video" variant="secondary" icon={<Film size={18} color={C.ink} />} onPress={() => void pick('library', 'videos')} disabled={!canVideo || aiBusy} style={{ flex: 1 }} />
+              </View>
+              <Text style={[st.small, { marginTop: 8 }]}>The video stays on your phone; only small still pictures are sent to the AI.</Text>
+              {Object.keys(vsteps).length > 0 ? (
+                <View style={st.steps}>
+                  {VSTEPS.map(([k, t]) => {
+                    const x = vsteps[k];
+                    return (
+                      <View key={k} style={st.stp}>
+                        <View style={[st.dot, x?.st === 'ok' && { backgroundColor: C.ok }, x?.st === 'err' && { backgroundColor: C.bad }, (!x || x.st === 'skip') && { backgroundColor: '#CBD5E1' }]}>
+                          {x?.st === 'run' ? <ActivityIndicator size="small" color="#FFFFFF" style={{ transform: [{ scale: 0.6 }] }} /> : x?.st === 'ok' ? <Check size={12} color="#FFFFFF" /> : x?.st === 'err' ? <Text style={st.dotText}>!</Text> : <Text style={st.dotText}>•</Text>}
+                        </View>
+                        <Text style={[st.stpText, !x && { color: C.faint }, x?.st === 'err' && { color: C.bad }, x?.st === 'skip' && { color: C.muted }]}>{x?.text || t}</Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              ) : null}
+              {vNotes.map((n, i) => (
+                <NoteBox key={i} n={n} />
+              ))}
+            </View>
+          ) : null}
+
+          {/* VIN */}
+          <View style={ui.card}>
+            <CardHead
+              n={vinStepN}
+              ok={!!decoded}
+              title={mode === 'video' ? 'VIN (found in your video)' : 'VIN'}
+              text={mode === 'video' ? 'Filled in from the sticker in your video. Check it, or type it if it couldn’t be read.' : 'We look it up in the official US vehicle database. Most details fill in from this.'}
+            />
+            <View style={st.labelRow}>
+              <Text style={st.label}>
+                VIN <Text style={{ color: C.bad }}>*</Text>
+              </Text>
+              <Text style={[st.count, vin.length === 17 && { color: C.ok }]}>{vin.length} / 17</Text>
+            </View>
+            <Input ref={vinInput} value={vin} onChangeText={onVin} autoCapitalize="characters" autoCorrect={false} maxLength={17} placeholder="17 characters" style={st.mono} />
+            {vinHint.text ? <Text style={[st.small, { color: hintColor, marginTop: 6 }]}>{vinHint.text}</Text> : null}
+            {vinBusy ? (
+              <View style={[st.barRow, { backgroundColor: '#EFF6FF' }]}>
+                <ActivityIndicator size="small" color="#1E3A8A" />
+                <Text style={[st.barText, { color: '#1E3A8A' }]}>Looking up the VIN…</Text>
+              </View>
+            ) : null}
+            <View style={{ height: 10 }} />
+            {vinNotes.map((n, i) => (
+              <NoteBox key={i} n={n} />
+            ))}
+            {dup ? (
+              <View>
+                <Notice tone="bad">{`${dup.message}${dup.vehicle.name ? ` (${dup.vehicle.name})` : ''}`}</Notice>
+                <Button small variant="secondary" title="Open it" onPress={() => router.push({ pathname: '/vehicle/[id]', params: { id: dup.vehicle.id } })} style={{ marginTop: -6, marginBottom: 6 }} />
+              </View>
             ) : null}
           </View>
-        ) : (
-          <View style={st.row}>
-            <Button title="Record Video" variant="secondary" icon={<Video size={18} color={C.ink} />} onPress={() => void camera('videos')} disabled={busy || !canVideo} style={{ flex: 1 }} />
-            <Button title="Choose Video" variant="secondary" icon={<Film size={18} color={C.ink} />} onPress={() => void library('videos')} disabled={busy || !canVideo} style={{ flex: 1 }} />
+
+          {/* PHOTOS */}
+          {mode === 'photos' || photos.length > 0 ? (
+            <View style={ui.card}>
+              <CardHead
+                n={mode === 'video' ? 3 : 2}
+                ok={photos.length > 0}
+                title={mode === 'video' ? 'Photos from your video' : 'Photos'}
+                text="AI reads colors, interior, features and the mileage from these."
+                right={<Text style={st.count}>{photos.length} / {MAX_PHOTOS}</Text>}
+              />
+              {mode === 'photos' ? (
+                <>
+                  <Text style={[st.small, { marginBottom: 10 }]}>
+                    Add all your photos at once, in any order. Include the dashboard with the car switched on so the mileage can be read. AI puts them in the best order and picks the cover.
+                  </Text>
+                  <View style={st.row}>
+                    <Button title="Take photo" icon={<Camera size={18} color="#FFFFFF" />} onPress={() => void pick('camera', 'images')} disabled={!!saving} style={{ flex: 1 }} />
+                    <Button title="Gallery" variant="secondary" icon={<Images size={18} color={C.ink} />} onPress={() => void pick('library', 'images')} disabled={!!saving} style={{ flex: 1 }} />
+                  </View>
+                </>
+              ) : null}
+              <Thumbs photos={photos} onChange={changePhotos} disabled={!!saving} />
+              {aiBar}
+            </View>
+          ) : null}
+
+          {/* ONLY YOU */}
+          <View style={ui.card}>
+            <CardHead n={youStepN} ok={Number(String(you.price).replace(/,/g, '')) > 0 && !!you.owners.trim()} title="Only you can answer these" text="Price and history are never filled in by AI." />
+            <Grid>
+              <Cell>
+                <Field dense label="Price" required>
+                  <View style={st.affix}>
+                    <Text style={st.pre}>$</Text>
+                    <TextInput value={you.price} onChangeText={(t) => setYou({ ...you, price: t.replace(/[^0-9.,]/g, '') })} keyboardType="decimal-pad" placeholder="e.g. 17900" placeholderTextColor={C.faint} style={st.affixInput} />
+                  </View>
+                </Field>
+              </Cell>
+              <Cell>
+                <Field dense label="Previous owners" required>
+                  <Input dense value={you.owners} onChangeText={(t) => setYou({ ...you, owners: t.replace(/[^0-9]/g, '') })} keyboardType="number-pad" placeholder="e.g. 1" />
+                </Field>
+              </Cell>
+              <Cell>
+                <Field dense label="Condition">
+                  <Seg value={you.condition} options={['Used', 'New']} onChange={(x) => setYou({ ...you, condition: x })} />
+                </Field>
+              </Cell>
+              <Cell>
+                <Field dense label="Certified pre-owned">
+                  <Seg value={you.cpo} options={['No', 'Yes']} onChange={(x) => setYou({ ...you, cpo: x })} />
+                </Field>
+              </Cell>
+              <Cell>
+                <Field dense label="Accidents (optional)">
+                  <Input dense value={you.accidents} onChangeText={(t) => setYou({ ...you, accidents: t.replace(/[^0-9]/g, '') })} keyboardType="number-pad" placeholder="e.g. 0" />
+                </Field>
+              </Cell>
+              <Cell full>
+                <Field dense label="Anything else buyers should know (optional)" hint="Only what you write here is shared. AI never adds history details.">
+                  <Input dense multiline value={you.notes} onChangeText={(t) => setYou({ ...you, notes: t })} placeholder="e.g. Clean title, full service records, new tires" style={{ minHeight: 80 }} />
+                </Field>
+              </Cell>
+            </Grid>
           </View>
-        )}
-      </Card>
 
-      <Card>
-        <Field label="VIN (optional)" hint="Leave it empty and the AI tries to read it from the VIN sticker.">
-          <Input value={vin} onChangeText={(t) => setVin(cleanVin(t).slice(0, 17))} autoCapitalize="characters" autoCorrect={false} maxLength={17} editable={!busy} placeholder="17 characters" />
-        </Field>
-      </Card>
+          {!formOpen ? (
+            <View style={[ui.card, { gap: 4 }]}>
+              <Text style={st.h2}>{mode === 'video' ? 'Add the walkaround video to start' : 'Enter the VIN to start'}</Text>
+              <Text style={st.small}>
+                The full vehicle form opens here by itself as soon as {mode === 'video' ? 'AI has read the video' : 'the VIN is decoded'}, already filled in. Nothing to tap.
+              </Text>
+              <Pressable onPress={() => setFormOpen(true)} hitSlop={8} accessibilityRole="button">
+                <Text style={st.link}>Fill in the form without a VIN lookup →</Text>
+              </Pressable>
+            </View>
+          ) : null}
 
-      {shown.length ? (
-        <Card>
-          <SectionTitle>{busy ? 'Working…' : 'Result'}</SectionTitle>
-          {shown.map((k) => {
-            const s = steps[k] as StepState;
-            return (
-              <View key={k} style={st.step}>
-                <View style={[st.dot, s.st === 'ok' && { backgroundColor: C.ok }, s.st === 'fail' && { backgroundColor: C.bad }, s.st === 'skip' && { backgroundColor: C.faint }]}>
-                  {s.st === 'ok' ? <Check size={12} color="#FFFFFF" /> : null}
-                </View>
-                <Text style={[st.stepText, s.st === 'fail' && { color: C.bad }]}>{s.text}</Text>
+          {/* ===================== DECODED FIELDS + THE FULL FORM ===================== */}
+          {formOpen ? (
+            <>
+              <DecodedCard items={decodedItems} emptyCount={emptyCount} busy={aiBusy} onPressItem={goField} />
+              {!ai && !aiBusy && (aiState === 'error' || photos.length > 0) && !aiOff ? (
+                <Notice tone="warn">{`AI didn’t read the photos${aiErr ? ` (${aiErr})` : ''}. Colors, interior and mileage need to be filled in by you.`}</Notice>
+              ) : null}
+              {!ai && !aiBusy && aiState !== 'error' && !photos.length && mode === 'photos' && !aiOff ? (
+                <Notice tone="info">📷 Add photos above and AI fills in colors, interior, features and mileage in the form below.</Notice>
+              ) : null}
+              {ai?.vehicle_matches_vin?.status === 'mismatch' ? <Notice tone="bad">{`The ${mode === 'video' ? 'video' : 'photos'} may show a different vehicle than the VIN. ${ai.vehicle_matches_vin.note}`}</Notice> : null}
+              {ai?.vin_in_photo?.value && String(ai.vin_in_photo.value).replace(/\s/g, '').toUpperCase() !== vin ? (
+                <Notice tone="bad">{`A VIN in the photos (${ai.vin_in_photo.value}) doesn’t match the one entered.`}</Notice>
+              ) : null}
+              {SECTIONS.map((sec, si) => {
+                const keys = sec[2].map((f) => f[0]);
+                const mi = sec[2].filter((f) => f[2] && missingReq.includes(f[0])).length;
+                const ck = keys.filter((k) => toCheck.includes(k)).length;
+                const [bg, fg, label] = mi ? ['#FEE2E2', C.bad, `${mi} needed`] : ck ? ['#FEF3C7', '#92400E', `${ck} to check`] : ['#DCFCE7', C.ok, '✓ Complete'];
+                return (
+                  <View style={ui.card} key={si}>
+                    <CardHead
+                      n={String.fromCharCode(65 + si)}
+                      ok={!mi}
+                      title={sec[0]}
+                      text={sec[1]}
+                      right={
+                        <View style={[st.chip, { backgroundColor: bg }]}>
+                          <Text style={[st.chipText, { color: fg }]}>{label}</Text>
+                        </View>
+                      }
+                    />
+                    <Grid>{sec[2].map(fieldBox)}</Grid>
+                    {si === 3 && ai && (ai.visible_condition_notes || []).length > 0 ? (
+                      <Notice tone="warn">{`👀 AI noticed (not added to the listing; your call):\n${(ai.visible_condition_notes || []).map((x) => `• ${x.note}${x.evidence ? ` (${x.evidence})` : ''}`).join('\n')}`}</Notice>
+                    ) : null}
+                  </View>
+                );
+              })}
+
+              <View style={ui.card}>
+                <Text style={st.h2}>{dup ? dup.message : savedDraft ? 'Saved as a draft' : missingReq.length ? `${missingReq.length} detail${missingReq.length > 1 ? 's' : ''} still empty` : 'Ready to publish'}</Text>
+                <Text style={[st.small, { marginTop: 2, marginBottom: 10 }]}>{dup ? 'Change the VIN to save this vehicle.' : 'You can publish now and add any empty details later.'}</Text>
+                {missingReq.length && !dup ? (
+                  <View style={st.missWrap}>
+                    {missingReq.map((k) => (
+                      <Pressable key={k} onPress={() => k !== 'photos' && goField(k)} style={st.miss} accessibilityRole="button">
+                        <Text style={st.missText}>{LABEL[k] || 'At least one photo'}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
+                {toCheck.length && !dup ? (
+                  <>
+                    <Text style={[st.small, { color: '#92400E', fontWeight: '700', marginTop: 4 }]}>AI wasn’t fully sure about these. Change them only if they’re wrong:</Text>
+                    <View style={st.missWrap}>
+                      {toCheck.map((k) => (
+                        <Pressable key={k} onPress={() => goField(k)} style={[st.miss, { backgroundColor: '#FEF3C7', borderColor: '#FCD34D' }]} accessibilityRole="button">
+                          <Text style={[st.missText, { color: '#92400E' }]}>{LABEL[k]}</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </>
+                ) : null}
+                {saving ? (
+                  <View style={[st.barRow, { backgroundColor: '#EFF6FF', marginBottom: 10 }]}>
+                    <ActivityIndicator size="small" color="#1E3A8A" />
+                    <Text style={[st.barText, { color: '#1E3A8A' }]}>{saving}</Text>
+                  </View>
+                ) : null}
+                <Button title="✓ Publish vehicle" onPress={() => void save('PUBLISHED')} loading={!!saving} disabled={!!saving || !!dup} />
+                <Button title={savedDraft ? 'Update draft' : 'Save as draft'} variant="secondary" onPress={() => void save('DRAFT')} disabled={!!saving || !!dup} style={{ marginTop: 10 }} />
               </View>
-            );
-          })}
-        </Card>
-      ) : null}
-
-      {error ? <Notice tone="bad">{error}</Notice> : null}
-
-      <Button title={busy ? 'Analyzing…' : 'Analyze with AI'} icon={<Sparkles size={18} color="#FFFFFF" />} onPress={() => void analyze()} loading={busy} disabled={!ready} />
-      {!ready ? <Text style={[st.help, { textAlign: 'center', marginTop: 8 }]}>Add at least one photo or a video.</Text> : null}
-      <Button title="Add manually instead" variant="ghost" onPress={() => router.replace('/vehicle/new')} disabled={busy} style={{ marginTop: 6 }} />
-    </Screen>
+            </>
+          ) : null}
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
 const st = StyleSheet.create({
-  help: { fontSize: 13, color: C.muted, lineHeight: 19, marginBottom: 10 },
-  count: { fontSize: 13, color: C.muted, fontWeight: '700' },
+  status: { alignSelf: 'flex-start', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, marginBottom: 12, maxWidth: '100%' },
+  statusText: { fontSize: 12, fontWeight: '800' },
+  modes: { flexDirection: 'row', gap: 10, marginBottom: 14 },
+  mode: { flex: 1, backgroundColor: C.card, borderWidth: 2, borderColor: C.line, borderRadius: R.lg, padding: 12, gap: 4 },
+  modeOn: { borderColor: '#2563EB', backgroundColor: '#F5F9FF' },
+  modeOnV: { borderColor: '#7C3AED', backgroundColor: '#F7F5FF' },
+  modeTitle: { fontSize: 15, fontWeight: '800', color: C.ink, marginTop: 2 },
+  modeText: { fontSize: 12, color: C.muted, lineHeight: 16 },
+  fastest: { backgroundColor: '#EDE9FE', borderRadius: 999, paddingHorizontal: 7, paddingVertical: 1 },
+  fastestText: { fontSize: 10.5, fontWeight: '800', color: '#5B3FD6' },
+  hd: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 12 },
+  h2: { fontSize: 16, fontWeight: '800', color: C.ink },
+  p: { fontSize: 12.5, color: C.muted, lineHeight: 18, marginTop: 2 },
+  num: { width: 26, height: 26, borderRadius: 13, backgroundColor: C.primarySoft, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+  numOk: { backgroundColor: C.ok },
+  numText: { fontSize: 12.5, fontWeight: '800', color: C.primary },
   row: { flexDirection: 'row', gap: 10 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -3, marginTop: 12 },
-  cell: { width: '25%', padding: 3 },
-  thumb: { width: '100%', aspectRatio: 1, borderRadius: 8, backgroundColor: '#E2E8F0' },
-  num: { position: 'absolute', left: 7, top: 7, backgroundColor: 'rgba(15,23,42,0.75)', borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1 },
-  numText: { color: '#FFFFFF', fontSize: 11, fontWeight: '700' },
-  del: { position: 'absolute', right: 7, top: 7, width: 22, height: 22, borderRadius: 11, backgroundColor: 'rgba(185,28,28,0.9)', alignItems: 'center', justifyContent: 'center' },
-  video: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: C.line, borderRadius: R.md, padding: 12 },
-  videoName: { fontSize: 15, fontWeight: '700', color: C.ink },
-  step: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
-  dot: { width: 20, height: 20, borderRadius: 10, backgroundColor: C.primary, alignItems: 'center', justifyContent: 'center' },
-  stepText: { flex: 1, fontSize: 14, color: C.text },
+  small: { fontSize: 12.5, color: C.muted, lineHeight: 18 },
+  count: { fontSize: 12, fontWeight: '700', color: C.muted },
+  labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+  label: { fontSize: 13, fontWeight: '600', color: C.text },
+  mono: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', letterSpacing: 1 },
+  link: { color: C.primary, fontWeight: '700', fontSize: 13, marginTop: 6 },
+  bar: { borderRadius: R.md, padding: 10, fontSize: 13, lineHeight: 18, marginTop: 10, overflow: 'hidden' },
+  barMuted: { backgroundColor: '#F1F5F9', color: '#475569' },
+  barRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: R.md, padding: 10, marginTop: 10 },
+  barText: { flex: 1, fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  guideHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#F7F5FF', borderRadius: R.md, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 10 },
+  guideTitle: { fontSize: 13.5, fontWeight: '800', color: '#5B3FD6' },
+  guide: { backgroundColor: '#FAFAFF', borderWidth: 1, borderColor: '#E9E5FF', borderRadius: R.md, padding: 12, marginTop: -6, marginBottom: 10, gap: 4 },
+  guideH: { fontSize: 13, fontWeight: '800', color: C.ink, marginTop: 6 },
+  guideLine: { fontSize: 12.5, color: C.text, lineHeight: 18 },
+  video: { flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: C.line, borderRadius: R.md, padding: 12, marginBottom: 10 },
+  videoName: { fontSize: 14, fontWeight: '700', color: C.ink },
+  steps: { marginTop: 12, marginBottom: 6, gap: 2 },
+  stp: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 5 },
+  stpText: { flex: 1, fontSize: 13, color: C.text, lineHeight: 18 },
+  dot: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#7C3AED', alignItems: 'center', justifyContent: 'center' },
+  dotText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  thumbs: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -3, marginTop: 12 },
+  th: { width: '33.333%', padding: 3 },
+  thImg: { width: '100%', aspectRatio: 4 / 3, borderRadius: 8, backgroundColor: '#E2E8F0' },
+  thN: { position: 'absolute', left: 7, top: 7, backgroundColor: 'rgba(15,23,42,0.75)', borderRadius: 6, paddingHorizontal: 5, paddingVertical: 1 },
+  thNText: { color: '#FFFFFF', fontSize: 10.5, fontWeight: '700' },
+  thAng: { position: 'absolute', left: 7, right: 7, bottom: 30, alignItems: 'flex-start' },
+  thAngText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700', backgroundColor: 'rgba(91,63,214,0.85)', borderRadius: 5, paddingHorizontal: 4, paddingVertical: 1, overflow: 'hidden' },
+  thBtn: { position: 'absolute', width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  thX: { right: 7, top: 7, backgroundColor: 'rgba(185,28,28,0.9)' },
+  thBar: { position: 'absolute', left: 7, right: 7, bottom: 7, flexDirection: 'row', justifyContent: 'space-between' },
+  thSmall: { width: 24, height: 20, borderRadius: 6, backgroundColor: 'rgba(15,23,42,0.7)', alignItems: 'center', justifyContent: 'center' },
+  seg: { flexDirection: 'row', borderWidth: 1, borderColor: C.line, borderRadius: R.md, overflow: 'hidden', minHeight: 42 },
+  segb: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF' },
+  segOn: { backgroundColor: C.primary },
+  segText: { fontSize: 14, fontWeight: '700', color: C.text },
+  affix: { flexDirection: 'row', alignItems: 'center', minHeight: 42, borderWidth: 1, borderColor: C.line, borderRadius: R.md, backgroundColor: '#FFFFFF', paddingHorizontal: 10 },
+  affixInput: { flex: 1, minWidth: 0, fontSize: 14, color: C.ink, paddingVertical: 8 },
+  pre: { fontSize: 14, color: C.muted, marginRight: 4, fontWeight: '600' },
+  suf: { fontSize: 12.5, color: C.muted, marginLeft: 4, fontWeight: '600' },
+  chip: { borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1, marginBottom: 4 },
+  chipText: { fontSize: 10.5, fontWeight: '800' },
+  ev: { fontSize: 11.5, color: '#92400E', lineHeight: 16, marginTop: -8, marginBottom: 10 },
+  tip: { fontSize: 11.5, color: C.faint, lineHeight: 16, marginTop: -8, marginBottom: 10 },
+  missWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 },
+  miss: { borderWidth: 1, borderColor: '#FECACA', backgroundColor: '#FEF2F2', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
+  missText: { fontSize: 12, fontWeight: '700', color: C.bad },
 });

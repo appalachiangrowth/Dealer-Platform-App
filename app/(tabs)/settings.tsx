@@ -125,7 +125,7 @@ export default function BusinessTab() {
       <Palette size={22} color={C.primary} />
       <View style={{ flex: 1 }}>
         <Text style={st.linkTitle}>Design & Colors</Text>
-        <Text style={st.small}>Website design and brand colours</Text>
+        <Text style={st.small}>Website design and brand colors</Text>
       </View>
       <ChevronRight size={20} color={C.faint} />
     </Pressable>

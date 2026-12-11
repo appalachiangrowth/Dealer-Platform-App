@@ -106,6 +106,11 @@ The dealership is inside a dealer's token. Platform owners pick one with the `X-
 | Marketplace listing | `POST /dealer/facebook/mp/publish` `{ ids }` |
 | Posting history | `GET /dealer/facebook/history` |
 | Business details | `GET` / `PATCH /dealer/settings` (`name, phone, email, siteUrl, street, city, state, zip, hours, logo`) |
+| Duplicate stock number | `GET /dealer/vehicles/stock-check?stock=&id=` → `{ status: none \| active, vehicle }` |
+| Walkaround video (server) | `POST /dealer/ai/walkaround` multipart field **`video`** (+ `snapTimes`) → `{ id, status }`, `GET /dealer/ai/walkaround/:id` (poll), `GET /dealer/ai/walkaround/:id/photo/:file` |
+| Leads & Inquiries | `GET /dealer/leads?status=&q=&page=&pageSize=`, `GET` / `PATCH` / `DELETE /dealer/leads/:id`, `POST /dealer/leads/:id/reply` `{ body }`, `GET` / `PUT /dealer/leads/email`, `POST /dealer/leads/email/test` |
+| Deals / Bill of Sale | `GET /dealer/deals?status=&search=`, `GET /dealer/deals/new?vehicleId=`, `POST /dealer/deals`, `GET` / `PATCH` / `DELETE /dealer/deals/:id`, `POST /dealer/deals/:id/complete` `{ markSold }`, `GET /dealer/deals/:id/pdf/:form`, `POST /dealer/deals/read-license` `{ image }` |
+| Delete account (App Store rule) | `DELETE /auth/account` |
 
 | AI search | `POST /dealer/ai/command` `{ text, auto: false }` → `{ intent, reply, search, car_ids, cars }` (the portal's "Just tell it" bar; `auto: false` = nothing is ever changed from the search box) |
 | AI Quick Add | `GET /dealer/ai/status`, `POST /dealer/ai/analyze` `{ vehicle, images: [{ media_type, data }] }`, `POST /dealer/ai/analyze-video` `{ frames: [{ data }], audio }`, `POST /dealer/ai/read-closeups`, `POST /dealer/ai/write-description` — JSON with small base64 JPEGs (not multipart). The full photos go to `POST /dealer/media` |
@@ -116,24 +121,28 @@ The dealership is inside a dealer's token. Platform owners pick one with the `X-
 - **AI search** (Inventory, and the "Ask AI" box on Home): one word, a VIN or a stock number is a normal search while you type.
   Two or more words, or the **AI** switch, send the question to the AI when you press Search. The server returns the matching
   vehicles and one sentence — it has no structured filters (color / price range) to show.
-- **Adding a vehicle** works like the web portal (`dealer-portal/app/dealer/inventory/ai`): there is no manual "Add
-  vehicle" any more. **Add with AI** (Photos & VIN): the VIN is looked up as soon as 17 characters are typed
-  (`POST /dealer/ai/decode-vin`, duplicate check `GET /dealer/vehicles/vin-check`), and AI reads the photos by itself
-  (`POST /dealer/ai/analyze`, first 40 photos, 512 px copies). **Add with Video**: from a recorded or chosen walkaround
-  video the phone takes 16 – 36 still pictures, AI reads them in parts of 10 (`POST /dealer/ai/analyze-video`), then the VIN
-  sticker and odometer close-ups (`POST /dealer/ai/read-closeups`); 15 – 20 listing photos are picked from the stills and the
-  description is written (`POST /dealer/ai/write-description`). The video itself is not uploaded and the dealer's voice is not
-  read on the phone. Reading videos needs Gemini, OpenRouter or Qwen on the server (`AI_PROVIDER`).
-  As soon as the VIN is decoded (or AI has read the video) the **"X fields decoded"** card (field names only) and the full
-  form open, 2 fields per row, every value tagged VIN / AI / You / Needs you. Price and history come only from the dealer.
-  **Publish** / **Save as draft** upload the photos (`POST /dealer/media`) and save the vehicle (`POST /dealer/vehicles`,
-  same JSON body as the web). Photo branding bands are drawn by the web portal the next time it is opened.
+- **Adding a vehicle** works like the Peerless portal's Add a vehicle chooser: **Add Manually** (Decode VIN + the full
+  form, `POST /dealer/vehicles`), **Add with AI** (Photos & VIN: the VIN is looked up as soon as 17 characters are typed,
+  AI reads the photos — `POST /dealer/ai/analyze`) and **Add with Video**. The walkaround video is uploaded to the server
+  (`POST /dealer/ai/walkaround`): FFmpeg + AI pick the photos, read the VIN sticker and odometer and the dealer's voice, once
+  per video, the same stored photos as on the web. Only when the server can't (older backend / no FFmpeg) does the phone
+  take still pictures itself (`POST /dealer/ai/analyze-video`, `POST /dealer/ai/read-closeups`).
+  Interior color and interior material are never filled in by the VIN or AI (the dealer chooses them), the trim is shown in
+  capitals, price, mileage check, stock number and vehicle history come from the dealer ("Only You Can Answer These").
+  A vehicle only needs a make, model or VIN to be saved; a vehicle for sale needs a stock number of its own, and the
+  Facebook Marketplace fields when Facebook & Marketplace is on (same rules as the portal and the backend).
 - Limits set by the server: 40 photos per analysis, 12 video stills per request, an hourly AI request limit per dealership.
 
 ### Things that work differently from what you might expect
 
-- **Status names.** The backend stores `PUBLISHED / DRAFT / SOLD` (the web portal shows "For sale / Draft / Sold").
-  The app shows them as **Available / Pending / Sold**. "Pending" is a saved vehicle that is hidden from the website.
+- **Status names.** The backend stores `PUBLISHED / DRAFT / SOLD`; the app shows **For sale / Draft / Sold**, like the portal.
+- **CarGurus** is switched on or off for the whole inventory in Business details (no per-vehicle switch); every vehicle is
+  saved with `syndicateCargurus: true`, like the portal.
+- **Deals on the phone** cover the buyer (with driver's license scan), price, payment, odometer and warranty, and open
+  every form PDF in the phone's own viewer. Co-buyer, trade-in vehicle and warranty details are edited on the web portal.
+- **Permissions.** Camera (photos, walkaround videos, license scan) and microphone (sound of walkaround videos). Photos
+  and videos are chosen with the system photo picker, which needs no photo-library permission (Google Play policy), so
+  the media-library permissions are blocked in `app.json`.
 - **Certified Pre-Owned** is a yes/no column in the database (no `null`). "Select…" (blank) on a new vehicle simply
   does not send the field, so the server default (No) applies.
 - **CarGurus "Run Dry Run" and "Approve & Sync Now" are Platform Admin endpoints** (`@PlatformOnly()` in
@@ -153,10 +162,16 @@ app/                      screens (Expo Router)
   login.tsx
   (tabs)/index.tsx        Home / dashboard
   (tabs)/inventory.tsx
-  (tabs)/cargurus.tsx
+  (tabs)/leads.tsx        Leads & Inquiries (+ inquiry email)
+  lead/[id].tsx           one inquiry: reply, status, notes, trade-in photos
+  deals/index.tsx         Deals / Bill of Sale
+  deals/new.tsx           Sell car (choose the vehicle, buyer, price)
+  deals/[id].tsx          one deal: forms (PDF), edit, complete, delete
+  vehicle/new.tsx         Add Manually
+  (tabs)/cargurus.tsx     (opened from Home; not in the tab bar)
   (tabs)/facebook.tsx
   (tabs)/settings.tsx     Business details + app info + logout
-  vehicle/add.tsx         Add a vehicle: Add with AI or Add with Video
+  vehicle/add.tsx         Add a vehicle: Add Manually, Add with AI or Add with Video
   vehicle/ai.tsx          Add with AI (Photos & VIN) / Add with Video (walkaround video) + the full form
   vehicle/new.tsx         old link: redirects to Add with AI
   design.tsx              Design & colors

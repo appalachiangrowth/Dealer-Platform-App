@@ -7,10 +7,11 @@ import { Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Film,
 import { api, uploadPhoto } from '../../src/lib/api';
 import { useSession } from '../../src/lib/session';
 import {
-  ANGLE_LABEL, MAX_AI_PHOTOS, MAX_PHOTOS, MIN_VIDEO_MS, aiPost, analyzeVideoInParts, arrangePhotos, checkVin, decodeVin, extractFrames, nextPhotoId, normVin, readCloseups,
-  shrink, videoPhotos, vinOk, type AiStatus, type Closeups, type Findings, type Frame, type Photo, type VinDup,
+  ANGLE_LABEL, MAX_AI_PHOTOS, MAX_PHOTOS, MIN_VIDEO_MS, WALK_ANGLE, WALK_MISSING_LABEL, aiPost, analyzeVideoInParts, arrangePhotos, checkVin, decodeVin, extractFrames, nextPhotoId, normVin, readCloseups,
+  shrink, videoPhotos, vinOk, walkaroundPhoto, walkaroundStatus, walkaroundUpload, type AiStatus, type Closeups, type Findings, type Frame, type Photo, type VinDup, type WalkError, type WalkStatus,
 } from '../../src/lib/ai';
-import { BODY_STYLES, normBodyStyle } from '../../src/lib/options';
+import { BODY_STYLES, DRIVETRAINS, STOCK_TAKEN_RE, VEHICLE_TYPE_OPTIONS, checkStock, normBodyStyle, normDrive, vehicleDefaults, type StockDup } from '../../src/lib/options';
+import { listingDescription } from '../../src/lib/listing-description';
 import type { Vehicle, VinDecode } from '../../src/lib/types';
 import { C, R } from '../../src/lib/theme';
 import { DecodedCard, type DecodedItem } from '../../src/components/DecodedCard';
@@ -28,62 +29,59 @@ import { Button, Cell, Field, Grid, Input, Notice, Select, notify, s as ui, tap 
 
 /* ======================= fields of the form (same as the web) ======================= */
 const OPT: Record<string, string[]> = {
-  vtype: ['Car', 'Truck', 'SUV', 'Van', 'Motorcycle'],
+  vtype: VEHICLE_TYPE_OPTIONS,
   body: BODY_STYLES,
   condition: ['Used', 'New'],
-  cpo: ['No', 'Yes'],
   ext: ['Black', 'White', 'Silver', 'Gray', 'Blue', 'Red', 'Green', 'Brown', 'Beige', 'Gold', 'Orange', 'Yellow', 'Purple'],
   int: ['Black', 'Gray', 'Beige', 'Brown', 'White', 'Red', 'Blue', 'Other'],
   trans: ['Automatic', 'Manual', 'CVT', 'Dual-Clutch'],
-  drive: ['Front-Wheel Drive', 'Rear-Wheel Drive', 'All-Wheel Drive', 'Four-Wheel Drive'],
+  drive: DRIVETRAINS,
   fuel: ['Gasoline', 'Diesel', 'Hybrid', 'Plug-in Hybrid', 'Electric', 'Biodiesel'],
   itype: ['Cloth', 'Leather', 'Leatherette', 'Suede', 'Vinyl'],
 };
 // [key, label, required, tip, prefix, suffix, size ('wide' = whole row), kind ('area' = multi-line, whole row)]
 type FieldDef = [string, string, 0 | 1, string, string?, string?, string?, string?];
 const SECTIONS: [string, string, FieldDef[]][] = [
-  ['The basics', 'What the vehicle is. Buyers search by these first.', [
+  ['The Basics', 'Confirm your vehicle details.', [
     ['year', 'Year', 1, 'The model year, as 4 digits.'],
     ['make', 'Make', 1, 'The manufacturer, e.g. Toyota or Ford.'],
     ['model', 'Model', 1, 'The model name, e.g. Corolla or F-150.'],
-    ['trim', 'Trim', 1, 'The version of the model, e.g. LE or XLT.'],
+    ['trim', 'Trim', 1, 'The version of the model, e.g. LE or XLT. Badged on the back or shown in the VIN report.'],
     ['vtype', 'Vehicle type', 0, 'The general category; decides which section of your website lists it.'],
-    ['body', 'Body style', 1, 'The shape: sedan, SUV, truck and so on.'],
+    ['body', 'Body style', 1, 'The shape: sedan, SUV, pickup and so on. Facebook Marketplace needs it.'],
   ]],
-  ['Price & identification', 'What it costs and how it is identified.', [
-    ['stock', 'Stock No', 1, 'Your own stock number. Type it in; it is never created automatically.'],
-    ['mileage', 'Mileage', 1, 'The odometer reading in miles. Please double-check it.', '', 'mi'],
+  ['Pricing & Details', '', [
     ['price', 'Price', 1, 'The selling price buyers see, in US dollars.', '$'],
-    ['fee', 'Processing fee', 0, 'Any documentation fee added at sale.', '$'],
-    ['msrp', 'MSRP', 0, 'The original manufacturer price when new.', '$'],
-    ['condition', 'Condition', 0, 'New or used.'],
-    ['cpo', 'Certified pre-owned', 0, 'Yes only if it passed a manufacturer certification program.'],
+    ['fee', 'Processing fee', 0, 'Your documentation / processing fee. Filled in from Business details (Default processing fee); change it for this vehicle only. Never added to the CarGurus price.', '$'],
+    ['msrp', 'MSRP', 0, 'The original manufacturer price when new. Optional.', '$'],
+    ['mileage', 'Mileage', 1, 'The odometer reading in miles. AI reads it from the dashboard; please double-check it.', '', 'mi'],
     ['vin', 'VIN', 1, 'The 17-character Vehicle Identification Number.', '', '', 'wide'],
+    ['stock', 'Stock number', 1, 'Your own stock number for this vehicle. Type it in; it is never created automatically.'],
+    ['condition', 'Condition', 0, 'New or used.'],
     ['badge', 'Deal badge', 0, 'A short highlight on the listing, e.g. "One owner". Under 30 characters.', '', '', 'wide'],
   ]],
-  ['Specifications', 'Engine, colors, drivetrain and history.', [
+  ['Specifications', '', [
+    ['ext', 'Exterior color', 1, 'The main paint color, read by AI from the photos.'],
+    ['int', 'Interior color', 1, 'The main cabin color. Choose it yourself: it is never filled in by the VIN or AI.'],
     ['trans', 'Transmission', 1, 'How the vehicle changes gear.'],
+    ['drive', 'Drivetrain', 0, 'Which wheels are powered.'],
     ['fuel', 'Fuel type', 0, 'What the vehicle runs on.'],
     ['engine', 'Engine', 0, 'Engine size and layout, e.g. 3.5L V6.'],
     ['hp', 'Horsepower', 0, 'Engine power output.', '', 'hp'],
+    ['itype', 'Interior material', 0, 'What the seats are made of (cloth, leather …). Choose it yourself: it is never filled in by the VIN or AI. Added to the features list.'],
+    ['mpg', 'Fuel economy', 0, 'Miles per gallon, city / highway. Optional.'],
+    ['tank', 'Tank size', 0, 'Fuel tank size in US gallons. Optional.', '', 'gal'],
     ['doors', 'Doors', 0, 'Number of passenger doors.'],
-    ['ext', 'Exterior color', 1, 'The main paint color, read by AI from the photos.'],
-    ['int', 'Interior color', 1, 'The main cabin color, read by AI from the photos.'],
-    ['itype', 'Interior material', 0, 'What the seats are made of. Added to the features list.'],
-    ['drive', 'Drivetrain', 0, 'Which wheels are powered.'],
     ['seats', 'Seats', 0, 'How many people it carries.'],
-    ['mpg', 'Fuel economy', 0, 'Miles per gallon, city / highway.'],
-    ['tank', 'Tank size', 0, 'Fuel tank size in US gallons.', '', 'gal'],
-    ['owners', 'Previous owners', 1, 'From your answer in “Only you can answer these”.'],
-    ['accidents', 'Accidents', 0, 'From your answer in “Only you can answer these”.'],
+    ['owners', 'Previous owners', 0, 'Optional. How many people owned the vehicle before. Check the vehicle history report. Never filled in by AI.'],
+    ['accidents', 'Accidents reported', 0, 'The number of accidents on the vehicle history report. Optional; never filled in by AI.'],
+    ['options', 'Installed Options', 0, 'Options and features installed on this vehicle, one per line. Shown in the features list on your website.', '', '', 'wide', 'area'],
   ]],
-  ['Description & features', 'What makes this vehicle worth a visit.', [
-    ['description', 'Description', 1, 'Written by AI from the VIN record and what it saw. Edit it freely.', '', '', 'wide', 'area'],
-    ['options', 'Features', 0, 'Features seen in the photos, one per line.', '', '', 'wide', 'area'],
-    ['safety', 'Safety features', 0, 'From the official VIN record and the photos, one per line.', '', '', 'wide', 'area'],
+  ['Description', 'Describe this vehicle.', [
+    ['description', 'Description', 1, 'Written in your dealership’s format from the VIN record, what AI saw and your notes. Edit it freely.', '', '', 'wide', 'area'],
   ]],
-  ['Google search & web address', 'Filled automatically. Change only if you want to.', [
-    ['seoTitle', 'Search title', 0, 'The title shown in Google results.', '', '', 'wide'],
+  ['Online Search & Web Address', 'Auto-populated. Edit as needed.', [
+    ['seoTitle', 'Search title', 0, 'The title shown in Google results and the browser tab.', '', '', 'wide'],
     ['slug', 'Web address', 0, 'The end of this vehicle’s web address.', '', '', 'wide'],
   ]],
 ];
@@ -102,6 +100,8 @@ const SRC_CHIP: Record<string, [string, string, string]> = {
   you: ['#DCFCE7', '#15803D', 'You'], auto: ['#F1F5F9', '#475569', 'Auto'], miss: ['#FEE2E2', '#B91C1C', 'Needs you'],
 };
 /** where a value came from, for the "decoded" summary */
+const FEE_NOTE = 'Your default processing fee from Business details. Change it here for this vehicle only.';
+
 const FILLED_BY: Record<string, 'VIN' | 'AI'> = { vin: 'VIN', ai: 'AI', unsure: 'AI' };
 const VSTEPS: [string, string][] = [
   ['read', 'Opening the video'], ['frames', 'Looking through your video'], ['audio', 'Listening to what you said'], ['ai', 'AI is reading the video'],
@@ -109,14 +109,14 @@ const VSTEPS: [string, string][] = [
 ];
 
 type Mode = 'photos' | 'video';
-type You = { price: string; condition: string; cpo: string; owners: string; accidents: string; notes: string };
+type You = { price: string; condition: string; owners: string; accidents: string; notes: string };
 type Res = { v: Record<string, string>; src: Record<string, string>; ev: Record<string, string>; ok: Record<string, boolean> };
 type Tone = 'ok' | 'warn' | 'bad' | 'info';
 type Note = { tone: Tone; text: string };
 type AiState = 'idle' | 'waiting' | 'running' | 'done' | 'error';
 type StepSt = { st: 'run' | 'ok' | 'err' | 'skip'; text?: string };
 /** form fields that are the answers of "Only you can answer these" (kept in step both ways) */
-const YOU_KEYS: Record<string, keyof You> = { price: 'price', condition: 'condition', cpo: 'cpo', owners: 'owners', accidents: 'accidents' };
+const YOU_KEYS: Record<string, keyof You> = { price: 'price', condition: 'condition', owners: 'owners', accidents: 'accidents' };
 
 const lines = (s: string) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -277,7 +277,7 @@ export default function AddVehicleWithAi() {
   const [guideOpen, setGuideOpen] = useState(false);
 
   // only you
-  const [you, setYou] = useState<You>({ price: '', condition: 'Used', cpo: 'No', owners: '', accidents: '', notes: '' });
+  const [you, setYou] = useState<You>({ price: '', condition: 'Used', owners: '', accidents: '', notes: '' });
   const youRef = useRef(you);
   youRef.current = you;
 
@@ -292,11 +292,11 @@ export default function AddVehicleWithAi() {
   const allowLeave = useRef(false);
 
   // scrolling to a field
-  const scroll = useRef<ScrollView>(null);
-  const content = useRef<View>(null);
-  const boxes = useRef<Record<string, View | null>>({});
-  const inputs = useRef<Record<string, TextInput | null>>({});
-  const vinInput = useRef<TextInput>(null);
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const content = useRef<React.ComponentRef<typeof View>>(null);
+  const boxes = useRef<Record<string, React.ComponentRef<typeof View> | null>>({});
+  const inputs = useRef<Record<string, React.ComponentRef<typeof TextInput> | null>>({});
+  const vinInput = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const setPhotos = useCallback((p: Photo[]) => {
     photosRef.current = p;
@@ -322,7 +322,11 @@ export default function AddVehicleWithAi() {
   // keep the screen from being left by accident while there is work on it
   const dirty = !!vin || photos.length > 0 || !!videoInfo;
   useEffect(() => {
-    const unsub = navigation.addListener('beforeRemove', (e) => {
+    // the stack's "beforeRemove" event (typed here: the root navigation object of expo-router is untyped)
+    const nav = navigation as unknown as {
+      addListener: (ev: 'beforeRemove', cb: (e: { preventDefault: () => void; data: { action: Parameters<typeof navigation.dispatch>[0] } }) => void) => () => void;
+    };
+    const unsub = nav.addListener('beforeRemove', (e) => {
       if (!dirty || allowLeave.current) return;
       e.preventDefault();
       Alert.alert('Leave without saving?', 'The VIN, photos and details on this screen will be lost.', [
@@ -338,7 +342,7 @@ export default function AddVehicleWithAi() {
     if (!box || !content.current) return;
     box.measureLayout(
       content.current,
-      (_x, y) => {
+      (_x: number, y: number) => {
         scroll.current?.scrollTo({ y: Math.max(0, y - 90), animated: true });
         setTimeout(() => inputs.current[k]?.focus(), 350);
       },
@@ -419,10 +423,13 @@ export default function AddVehicleWithAi() {
   };
 
   const pick = async (from: 'camera' | 'library', kind: 'images' | 'videos') => {
-    const perm = from === 'camera' ? await ImagePicker.requestCameraPermissionsAsync() : await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert(from === 'camera' ? 'Camera access needed' : 'Photo access needed', `Allow ${from === 'camera' ? 'camera' : 'photo'} access in your phone settings.`);
-      return;
+    // the camera needs permission; the system photo / video picker does not (Android photo picker / iOS PHPicker)
+    if (from === 'camera') {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert('Camera access needed', 'Allow camera access in your phone settings.');
+        return;
+      }
     }
     const r =
       from === 'camera'
@@ -522,6 +529,64 @@ export default function AddVehicleWithAi() {
   /* ---------------- walkaround video ---------------- */
   const vstep = (key: string, x: StepSt['st'], text?: string) => setVsteps((cur) => ({ ...cur, [key]: { st: x, text: text ?? cur[key]?.text } }));
 
+  /** the newest video run: a run that is no longer the newest stops (another video was picked meanwhile) */
+  const videoRun = useRef(0);
+
+  /**
+   * The walkaround on the server (FFmpeg + AI once per video, stored by the video's fingerprint): every frame turned
+   * upright, photos chosen by score, the same stored photos in the same order as on the web portal.
+   * Returns null when this server can't do it (FFmpeg not installed, or an older backend): the phone method runs.
+   */
+  const videoOnServer = async (a: ImagePicker.ImagePickerAsset, live: () => boolean): Promise<{ findings: Findings; photos: Photo[]; closeups: Closeups | null; missing: string[] } | null | 'stale'> => {
+    let stt: WalkStatus;
+    try {
+      stt = await walkaroundUpload({ uri: a.uri, name: a.fileName, mimeType: a.mimeType }, (pct) => live() && vstep('read', 'run', `Uploading the video (${pct}%)`));
+    } catch (e) {
+      const err = e as WalkError;
+      if (err?.code === 'NO_FFMPEG' || err?.status === 404) return null;
+      throw new Error(err?.message || 'The video upload failed.');
+    }
+    if (!live()) return 'stale';
+    vstep('read', 'ok', stt.status === 'done' ? 'Same video as before: using its saved photos' : 'Video uploaded');
+    const order = ['frames', 'ai', 'close', 'photos'];
+    const keyOf: Record<string, string> = { queued: 'frames', frames: 'frames', orient: 'frames', ai: 'ai', photos: 'photos', close: 'close' };
+    let misses = 0;
+    while (stt.status !== 'done') {
+      if (stt.status === 'error') throw new Error(stt.error || 'The video could not be processed. Please try again.');
+      const key = keyOf[stt.step || 'frames'] || 'frames';
+      order.slice(0, order.indexOf(key)).forEach((k) => vstep(k, 'ok'));
+      vstep(key, 'run', stt.detail || undefined);
+      await new Promise((r) => setTimeout(r, 1500));
+      if (!live()) return 'stale';
+      try {
+        stt = await walkaroundStatus(stt.id);
+        misses = 0;
+      } catch (e) {
+        // a short network hiccup while polling is retried; the job keeps running on the server
+        if (++misses >= 5) throw e;
+      }
+    }
+    const r = stt.result;
+    if (!r) throw new Error('The video could not be processed. Please try again.');
+    vstep('frames', 'ok', `Checked ${r.checked} moments of your ${Math.round(r.dur)} s video and judged the ${r.candidates} best frames${r.turned ? ` (${r.turned} turned upright)` : ''}`);
+    vstep('audio', 'ok', r.findings?.spoken_notes?.length ? 'Got the sound' : 'Sound checked');
+    setAi(r.findings);
+    vstep('ai', 'ok', 'AI read the video');
+    const out: Photo[] = [];
+    for (let k = 0; k < r.photos.length; k++) {
+      const p = r.photos[k];
+      vstep('photos', 'run', `Loading the photos (${k + 1} of ${r.photos.length})`);
+      const uri = await walkaroundPhoto(r.id, p.file);
+      out.push({ id: nextPhotoId(), uri, width: 0, height: 0, name: `${p.file.replace(/\.[a-z0-9]+$/i, '')}.jpg`, mimeType: 'image/jpeg', t: Math.round((p.t || 0) * 1000), angle: WALK_ANGLE[p.angle] || p.angle, quality: null });
+      if (!live()) return 'stale';
+    }
+    manualOrder.current = false;
+    // already in the dealership order (cover first, then front · side & rear · interior · cargo / engine / wheel)
+    setPhotos(out);
+    vstep('photos', 'ok', `${out.length} photos chosen and arranged, best cover first`);
+    return { findings: r.findings || {}, photos: out, closeups: r.closeups || null, missing: (r.missing || []).map((m) => WALK_MISSING_LABEL[m] || m) };
+  };
+
   const handleVideo = async (a: ImagePicker.ImagePickerAsset) => {
     const durationMs = a.duration || 0;
     if (durationMs && durationMs < MIN_VIDEO_MS) {
@@ -538,27 +603,46 @@ export default function AddVehicleWithAi() {
     setAi(null);
     setAiState('running');
     setAiErr('');
+    const run = ++videoRun.current;
+    const live = () => run === videoRun.current;
     try {
-      vstep('read', 'ok', `Opened your video${durationMs ? ` (${clock(durationMs)})` : ''}`);
-      vstep('frames', 'run');
-      const frames = await extractFrames({ uri: a.uri, name, durationMs }, (d, t) => vstep('frames', 'run', `Looking through your video (${d} of ${t} moments)`));
-      framesRef.current = frames;
-      vstep('frames', 'ok', `Took ${frames.length} still pictures from your ${Math.round(durationMs / 1000)} s video for AI`);
-      vstep('audio', 'skip', 'The sound isn’t read on the phone. Type anything buyers should know in “Only you can answer these”.');
-      vstep('ai', 'run');
-      const r = await analyzeVideoInParts(frames, (d, t) => vstep('ai', 'run', `AI is reading the video (${d} of ${t} parts done)`));
-      setAi(r.findings);
-      vstep('ai', 'ok', `AI read the video${r.missed ? ` (${r.missed} part${r.missed > 1 ? 's' : ''} skipped: AI was busy)` : ''}`);
-      // close-ups of the VIN and the odometer go to the AI while the listing photos are chosen
-      vstep('close', 'run');
-      const clP: Promise<Closeups | null> = readCloseups(frames, r.findings).catch(() => null);
-      vstep('photos', 'run');
-      const chosen = videoPhotos(frames, r.findings);
-      manualOrder.current = false;
-      setPhotos(chosen);
-      vstep('photos', 'ok', `${chosen.length} photos chosen and arranged, best cover first`);
-      const cl = await clP;
-      const f: Findings = { ...(aiRef.current || r.findings) };
+      let findings: Findings;
+      let chosen: Photo[];
+      let cl: Closeups | null;
+      let missing: string[] = [];
+      // the server first (the same stored photos on every portal); the phone method only when the server can't
+      vstep('read', 'run', 'Uploading the video');
+      const srv = await videoOnServer(a, live);
+      if (srv === 'stale') return;
+      if (srv) {
+        findings = srv.findings;
+        chosen = srv.photos;
+        cl = srv.closeups;
+        missing = srv.missing;
+      } else {
+        vstep('read', 'ok', `Opened your video${durationMs ? ` (${clock(durationMs)})` : ''}`);
+        vstep('frames', 'run');
+        const frames = await extractFrames({ uri: a.uri, name, durationMs }, (d, t) => vstep('frames', 'run', `Looking through your video (${d} of ${t} moments)`));
+        framesRef.current = frames;
+        vstep('frames', 'ok', `Took ${frames.length} still pictures from your ${Math.round(durationMs / 1000)} s video for AI`);
+        vstep('audio', 'skip', 'The sound isn’t read on the phone. Type anything buyers should know in “Only you can answer these”.');
+        vstep('ai', 'run');
+        const r0 = await analyzeVideoInParts(frames, (d, t) => vstep('ai', 'run', `AI is reading the video (${d} of ${t} parts done)`));
+        setAi(r0.findings);
+        vstep('ai', 'ok', `AI read the video${r0.missed ? ` (${r0.missed} part${r0.missed > 1 ? 's' : ''} skipped: AI was busy)` : ''}`);
+        // close-ups of the VIN and the odometer go to the AI while the listing photos are chosen
+        vstep('close', 'run');
+        const clP: Promise<Closeups | null> = readCloseups(frames, r0.findings).catch(() => null);
+        vstep('photos', 'run');
+        chosen = videoPhotos(frames, r0.findings);
+        manualOrder.current = false;
+        setPhotos(chosen);
+        vstep('photos', 'ok', `${chosen.length} photos chosen and arranged, best cover first`);
+        findings = r0.findings;
+        cl = await clP;
+      }
+      if (!live()) return;
+      const f: Findings = { ...(aiRef.current || findings) };
       const v1 = f.vin_in_video || { value: null, confidence: 'low', evidence: '' };
       let found: string | null = null;
       let vinWarn = '';
@@ -580,12 +664,13 @@ export default function AddVehicleWithAi() {
       const notes: Note[] = [
         {
           tone: 'ok',
-          text: `Found in your video: ${[f.seen_vehicle || null, found ? 'VIN' : null, odo ? `${Number(odo).toLocaleString()} mi` : null, f.exterior_color?.value ? `${f.exterior_color.value} paint` : null, `${chosen.length} photos`]
+          text: `Found in your video: ${[f.seen_vehicle || null, found ? 'VIN' : null, odo ? `${Number(odo).toLocaleString('en-US')} mi` : null, f.exterior_color?.value ? `${f.exterior_color.value} paint` : null, `${chosen.length} photos`]
             .filter(Boolean)
             .join(' · ')}`,
         },
       ];
       if (vinWarn) notes.push({ tone: 'warn', text: vinWarn });
+      if (missing.length) notes.push({ tone: 'info', text: `Tip: these outside angles weren’t filmed: ${missing.join(', ')}. Add photos of them below, or film them next time.` });
       if (!odo) notes.push({ tone: 'info', text: 'The mileage couldn’t be read. Type it in the form below. Tip: film the dashboard for 3 seconds with the car switched on.' });
       setVNotes(notes);
       setVDone(true);
@@ -635,6 +720,46 @@ export default function AddVehicleWithAi() {
     setAiState('done');
   };
 
+  /* ---------------- dealership defaults and the description format ---------------- */
+  // Business details: the Default processing fee (pre-filled in every new vehicle — VIN / photos / video) and the
+  // dealership for the description
+  const defaultsRef = useRef<{ fee: string; dealer: { name?: string } }>({ fee: '', dealer: {} });
+  useEffect(() => {
+    let live = true;
+    void vehicleDefaults().then((r) => {
+      if (!live) return;
+      const fee = r.processingFee ? String(r.processingFee) : '';
+      defaultsRef.current = { fee, dealer: r.dealer };
+      // the form may already be open: fill the fee unless the dealer typed one
+      if (fee)
+        setRes((R) =>
+          touched.current.has('fee') || String(R.v.fee || '').trim() || !('price' in R.v)
+            ? R
+            : { ...R, v: { ...R.v, fee }, src: { ...R.src, fee: 'auto' }, ev: { ...R.ev, fee: FEE_NOTE } },
+        );
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  /**
+   * The description in the dealership's format, from the details in the form:
+   *   "2014 TOYOTA COROLLA LE PLUS <notes> Come check it out before it's gone. We have a $199 processing fee."
+   *   (blank line) "197k miles White $6500 <VIN>"
+   * notes = the dealer's own notes word for word; else the AI's short sentences (photos / video / Rewrite with AI);
+   * else short facts from the details. It keeps up with the form (price, mileage, fee …) until the dealer types in it.
+   */
+  const aiNotesRef = useRef('');
+  const descFrom = (v: Record<string, string>, notes: string) =>
+    listingDescription(
+      {
+        year: v.year, make: v.make, model: v.model, trim: v.trim, exteriorColor: v.ext, engine: v.engine, transmission: v.trans,
+        drivetrain: v.drive, mileage: v.mileage, price: v.price, vin: v.vin, processingFee: v.fee, owners: v.owners, accidents: v.accidents,
+        features: lines(v.options || ''), safetyFeatures: lines(v.safety || ''), notes,
+      },
+      { name: defaultsRef.current.dealer.name || dealer, fee: defaultsRef.current.fee },
+    );
+
   /* ---------------- the full form (opens by itself) ---------------- */
   const buildResults = () => {
     const d = decodedRef.current;
@@ -656,7 +781,9 @@ export default function AddVehicleWithAi() {
       }
     };
     (['year', 'make', 'model', 'trim', 'vtype', 'body', 'engine', 'hp', 'fuel', 'drive', 'trans', 'doors', 'seats'] as const).forEach((k) => set(k, f[k], 'vin'));
+    if (Rs.v.trim) Rs.v.trim = Rs.v.trim.toUpperCase();
     if (Rs.v.body) Rs.v.body = normBodyStyle(Rs.v.body);
+    if (Rs.v.drive) Rs.v.drive = normDrive(Rs.v.drive);
     ['trim', 'trans', 'body'].forEach((k) => {
       if (!Rs.v[k]) Rs.ev[k] = d ? 'Not in the VIN record. Please choose it.' : 'Please choose it.';
     });
@@ -667,15 +794,17 @@ export default function AddVehicleWithAi() {
     Rs.ev.stock = 'Enter your own stock number.';
     set('price', String(y.price || '').replace(/[^0-9.]/g, ''), 'you');
     set('condition', y.condition, 'you');
-    set('cpo', y.cpo, 'you');
     set('owners', y.owners, 'you');
     set('accidents', y.accidents, 'you');
-    ['fee', 'msrp', 'badge', 'mpg', 'tank'].forEach((k) => set(k, '', ''));
+    ['msrp', 'badge', 'mpg', 'tank'].forEach((k) => set(k, '', ''));
+    // the dealership's default processing fee (Business details); the dealer can change it for this vehicle
+    const defFee = defaultsRef.current.fee;
+    set('fee', defFee, defFee ? 'auto' : '', defFee ? FEE_NOTE : undefined);
+    // the dealer's own notes win; otherwise the AI's short sentences about what it saw
+    aiNotesRef.current = String(y.notes || '').trim() ? '' : String(a?.description || '').trim();
     const vinSafety = d?.safety || [];
     if (a) {
       aiSet('ext', a.exterior_color);
-      aiSet('int', a.interior_color);
-      aiSet('itype', a.interior_material);
       if (!Rs.v.trans && a.transmission?.value) aiSet('trans', a.transmission); // the VIN record often leaves it out
       aiSet('mileage', a.odometer_miles, (v) => String(v).replace(/[^0-9]/g, ''));
       const feats = (a.features || []).filter((x) => x.confidence !== 'low').map((x) => x.name);
@@ -686,22 +815,32 @@ export default function AddVehicleWithAi() {
         if (!safe.some((x) => x.toLowerCase() === n.toLowerCase())) safe.push(n);
       });
       set('safety', safe.join('\n'), aiSafe.length ? 'ai' : safe.length ? 'vin' : '', vinSafety.length ? `${vinSafety.length} from the official VIN record${aiSafe.length ? `, ${aiSafe.length} seen by AI` : ''}` : '');
-      set(
-        'description',
-        (a.description || '') + (y.notes ? ` ${y.notes}` : ''),
-        a.description ? 'ai' : 'miss',
-        a.description ? `Written from the VIN record and the ${modeRef.current === 'video' ? 'video' : 'photos'}${y.notes ? ', plus your notes' : ''}.` : 'Please write a short description.',
-      );
     } else {
-      ['ext', 'int', 'itype', 'mileage'].forEach((k) => {
+      ['ext', 'mileage'].forEach((k) => {
         Rs.v[k] = '';
         Rs.src[k] = REQUIRED.includes(k) ? 'miss' : '';
         Rs.ev[k] = 'No AI reading. Please enter it.';
       });
       set('options', '', '');
       set('safety', vinSafety.join('\n'), vinSafety.length ? 'vin' : '');
-      set('description', y.notes || '', y.notes ? 'you' : 'miss', y.notes ? '' : 'Please write a short description.');
     }
+    // the description in the dealership's format (it keeps up as the form is filled in)
+    {
+      const t = descFrom(Rs.v, aiNotesRef.current || y.notes || '');
+      Rs.v.description = t;
+      Rs.src.description = t ? 'auto' : 'miss';
+      Rs.ev.description = t
+        ? `Written from ${y.notes ? 'your notes' : aiNotesRef.current ? `the VIN record and the ${modeRef.current === 'video' ? 'video' : 'photos'}` : 'the details above'}; price, mileage and fee update as you fill them in. Type in it to make it your own.`
+        : 'Please write a short description.';
+    }
+    // interior color and interior material (cloth, leather …): never from the VIN record, photos or video —
+    // always the dealer's own choice
+    Rs.v.int = '';
+    Rs.src.int = 'miss';
+    Rs.ev.int = 'Choose the interior color yourself. It is never filled in automatically.';
+    Rs.v.itype = '';
+    Rs.src.itype = '';
+    Rs.ev.itype = 'Choose the interior material yourself. It is never filled in automatically.';
     // AI's "Photo 3" refers to the order sent; show the number the photo has now
     if (modeRef.current !== 'video' && sentIds.current.length)
       Object.keys(Rs.ev).forEach((k) => {
@@ -739,6 +878,14 @@ export default function AddVehicleWithAi() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [formOpen, decoded, ai, aiState, you]);
 
+  // an automatic description keeps up with the details until the dealer types in it
+  useEffect(() => {
+    if (res.src.description !== 'auto' || touched.current.has('description')) return;
+    const t = descFrom(res.v, aiNotesRef.current || you.notes || '');
+    if (t && t !== res.v.description) setRes((R) => (R.src.description === 'auto' ? { ...R, v: { ...R.v, description: t } } : R));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [res.v, res.src.description, you.notes]);
+
   // duplicate VIN (exact, trimmed, upper-case) — the VIN typed at the top, or the one in the form once it is open
   const formVin = normVin(formOpen && touched.current.has('vin') ? res.v.vin : vin);
   useEffect(() => {
@@ -753,6 +900,22 @@ export default function AddVehicleWithAi() {
       clearTimeout(t);
     };
   }, [formVin, savedDraft]);
+
+  /* ---------------- duplicate stock number (another vehicle for sale) ---------------- */
+  const [stockDup, setStockDup] = useState<StockDup | null>(null);
+  const stockNow = String(res.v.stock || '').trim();
+  useEffect(() => {
+    if (!stockNow) {
+      setStockDup(null);
+      return;
+    }
+    let live = true;
+    const t = setTimeout(() => void checkStock(stockNow, savedDraft || undefined).then((r) => live && setStockDup(r)), 300);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [stockNow, savedDraft]);
 
   /* ---------------- form values ---------------- */
   const setField = (k: string, val: string) => {
@@ -772,6 +935,15 @@ export default function AddVehicleWithAi() {
     });
   };
 
+  /**
+   * Mileage and stock number in "Only You Can Answer These": the same values as in the form below (one value, shown in
+   * both places). What the dealer types there is theirs and is kept when AI finishes later.
+   */
+  const setOwn = (k: 'mileage' | 'stock', val: string) => {
+    setField(k, val);
+    setRes((Rs) => ({ ...Rs, src: { ...Rs.src, [k]: val.trim() ? 'you' : REQUIRED.includes(k) ? 'miss' : '' }, ev: { ...Rs.ev, [k]: '' } }));
+  };
+
   const missingReq = (() => {
     const m = REQUIRED.filter((k) => !String(res.v[k] || '').trim());
     if (res.v.vin && res.v.vin.length !== 17 && !m.includes('vin')) m.push('vin');
@@ -784,7 +956,7 @@ export default function AddVehicleWithAi() {
   const rewriteDesc = async () => {
     setRewriting(true);
     const facts: Record<string, unknown> = { dealership: dealer };
-    ['year', 'make', 'model', 'trim', 'body', 'engine', 'fuel', 'drive', 'trans', 'ext', 'int', 'itype', 'condition', 'cpo', 'owners', 'accidents'].forEach((k) => {
+    ['year', 'make', 'model', 'trim', 'body', 'engine', 'fuel', 'drive', 'trans', 'ext', 'int', 'itype', 'condition', 'owners', 'accidents'].forEach((k) => {
       if (res.v[k]) facts[LABEL[k]] = res.v[k];
     });
     facts.Features = lines(res.v.options);
@@ -792,8 +964,10 @@ export default function AddVehicleWithAi() {
     if (you.notes) facts['Dealer notes'] = you.notes;
     try {
       const r = await aiPost<{ text: string }>('write-description', { facts });
-      touched.current.add('description');
-      setRes((Rs) => ({ ...Rs, v: { ...Rs.v, description: r.text }, src: { ...Rs.src, description: 'ai' }, ev: { ...Rs.ev, description: '' } }));
+      // the AI writes the sentences; the header, closing line, fee and spec line are added around them
+      aiNotesRef.current = r.text;
+      touched.current.delete('description');
+      setRes((Rs) => ({ ...Rs, v: { ...Rs.v, description: descFrom(Rs.v, r.text) }, src: { ...Rs.src, description: 'auto' }, ev: { ...Rs.ev, description: '' } }));
       notify(true);
     } catch (e) {
       notify(false);
@@ -812,7 +986,7 @@ export default function AddVehicleWithAi() {
     const body: Record<string, unknown> = {
       status,
       year: v.year ? Number(v.year) : null,
-      make: v.make, model: v.model, trim: v.trim, vehicleType: v.vtype, bodyStyle: v.body, condition: v.condition || 'Used', certified: v.cpo === 'Yes',
+      make: v.make, model: v.model, trim: v.trim, vehicleType: v.vtype, bodyStyle: v.body, condition: v.condition || 'Used',
       price: v.price, processingFee: v.fee, msrp: v.msrp, mileage: v.mileage, vin: String(v.vin || '').toUpperCase().trim(), stockNumber: v.stock, dealLabel: v.badge,
       exteriorColor: v.ext, interiorColor: v.int, transmission: v.trans, drivetrain: v.drive, fuelType: v.fuel, engine: v.engine, horsepower: v.hp,
       mpg: v.mpg, fuelTank: v.tank, doors: v.doors, seats: v.seats, owners: v.owners, accidents: v.accidents,
@@ -848,7 +1022,7 @@ export default function AddVehicleWithAi() {
   };
 
   const save = async (status: 'PUBLISHED' | 'DRAFT') => {
-    // nothing is required to save or publish: only something to recognise the vehicle by
+    // nothing is required to save or publish: only something to recognize the vehicle by
     if (!res.v.make && !res.v.model && !res.v.vin) {
       notify(false);
       Alert.alert('Add a make, model or VIN', 'Enter at least a make, model or VIN.');
@@ -864,6 +1038,17 @@ export default function AddVehicleWithAi() {
       Alert.alert('Duplicate VIN', again.message);
       goField('vin');
       return;
+    }
+    // a vehicle for sale needs a stock number of its own (drafts may share one)
+    if (status === 'PUBLISHED' && stockNow) {
+      const taken = stockDup || (await checkStock(stockNow, savedDraft || undefined));
+      if (taken) {
+        setStockDup(taken);
+        notify(false);
+        Alert.alert('Stock number in use', taken.message);
+        goField('stock');
+        return;
+      }
     }
     try {
       let images: string[] = [];
@@ -904,7 +1089,12 @@ export default function AddVehicleWithAi() {
       ]);
     } catch (e) {
       notify(false);
-      Alert.alert('Could not save the vehicle', (e as Error).message);
+      const msg = (e as Error).message;
+      if (STOCK_TAKEN_RE.test(msg)) {
+        setStockDup({ message: msg, vehicle: { id: '', name: '', status: 'PUBLISHED' } });
+        goField('stock');
+      }
+      Alert.alert('Could not save the vehicle', msg);
     } finally {
       setSaving('');
     }
@@ -1014,11 +1204,12 @@ export default function AddVehicleWithAi() {
           {showEv ? <Text style={[st.ev, miss && { color: C.bad }]}>{res.ev[k]}</Text> : null}
           {!showEv && full && k !== 'vin' ? <Text style={st.tip}>{tip}</Text> : null}
           {k === 'vin' && dup ? <Text style={[st.ev, { color: C.bad, fontWeight: '700' }]}>{dup.message}</Text> : null}
+          {k === 'stock' && stockDup ? <Text style={[st.ev, { color: C.bad, fontWeight: '700' }]}>{stockDup.message}</Text> : null}
           {k === 'description' ? (
             <Button
               small
               variant="secondary"
-              title={rewriting ? 'Writing…' : '✨ Rewrite with the final details'}
+              title={rewriting ? 'Writing…' : '✨ Rewrite with AI'}
               loading={rewriting}
               disabled={rewriting || aiOff}
               onPress={() => void rewriteDesc()}
@@ -1212,7 +1403,12 @@ export default function AddVehicleWithAi() {
 
           {/* ONLY YOU */}
           <View style={ui.card}>
-            <CardHead n={youStepN} ok={Number(String(you.price).replace(/,/g, '')) > 0 && !!you.owners.trim()} title="Only you can answer these" text="Price and history are never filled in by AI." />
+            <CardHead
+              n={youStepN}
+              ok={Number(String(you.price).replace(/,/g, '')) > 0 && !!String(res.v.mileage || '').trim() && !!String(res.v.stock || '').trim()}
+              title="Only You Can Answer These"
+              text="AI won’t fill in the price, stock number, or vehicle history. If AI detects the mileage, verify it here."
+            />
             <Grid>
               <Cell>
                 <Field dense label="Price" required>
@@ -1223,27 +1419,40 @@ export default function AddVehicleWithAi() {
                 </Field>
               </Cell>
               <Cell>
-                <Field dense label="Previous owners" required>
-                  <Input dense value={you.owners} onChangeText={(t) => setYou({ ...you, owners: t.replace(/[^0-9]/g, '') })} keyboardType="number-pad" placeholder="e.g. 1" />
+                <Field
+                  dense
+                  label="Mileage"
+                  required
+                  hint={(res.src.mileage === 'ai' || res.src.mileage === 'unsure') && res.v.mileage ? `✨ Detected by AI from your ${mode === 'video' ? 'video' : 'photos'}. Please verify it.` : undefined}
+                >
+                  <View style={st.affix}>
+                    <TextInput value={res.v.mileage || ''} onChangeText={(t) => setOwn('mileage', t.replace(/[^0-9]/g, ''))} keyboardType="number-pad" placeholder="e.g. 42500" placeholderTextColor={C.faint} style={st.affixInput} />
+                    <Text style={st.pre}>mi</Text>
+                  </View>
                 </Field>
               </Cell>
-              <Cell>
+              <Cell full>
+                <Field dense label="Stock number" required error={stockDup?.message}>
+                  <Input dense value={res.v.stock || ''} onChangeText={(t) => setOwn('stock', t)} autoCapitalize="characters" autoCorrect={false} invalid={!!stockDup} placeholder="e.g. BM-1042" />
+                </Field>
+              </Cell>
+              <Cell full>
                 <Field dense label="Condition">
                   <Seg value={you.condition} options={['Used', 'New']} onChange={(x) => setYou({ ...you, condition: x })} />
                 </Field>
               </Cell>
               <Cell>
-                <Field dense label="Certified pre-owned">
-                  <Seg value={you.cpo} options={['No', 'Yes']} onChange={(x) => setYou({ ...you, cpo: x })} />
+                <Field dense label="Previous owners (optional)">
+                  <Input dense value={you.owners} onChangeText={(t) => setYou({ ...you, owners: t.replace(/[^0-9]/g, '') })} keyboardType="number-pad" placeholder="e.g. 1" />
                 </Field>
               </Cell>
               <Cell>
-                <Field dense label="Accidents (optional)">
+                <Field dense label="Accidents reported (optional)">
                   <Input dense value={you.accidents} onChangeText={(t) => setYou({ ...you, accidents: t.replace(/[^0-9]/g, '') })} keyboardType="number-pad" placeholder="e.g. 0" />
                 </Field>
               </Cell>
               <Cell full>
-                <Field dense label="Anything else buyers should know (optional)" hint="Only what you write here is shared. AI never adds history details.">
+                <Field dense label="Anything else you want buyers to know? (optional)" hint="Only what you write here is shared. AI won’t add history details.">
                   <Input dense multiline value={you.notes} onChangeText={(t) => setYou({ ...you, notes: t })} placeholder="e.g. Clean title, full service records, new tires" style={{ minHeight: 80 }} />
                 </Field>
               </Cell>
@@ -1252,9 +1461,11 @@ export default function AddVehicleWithAi() {
 
           {!formOpen ? (
             <View style={[ui.card, { gap: 4 }]}>
-              <Text style={st.h2}>{mode === 'video' ? 'Add the walkaround video to start' : 'Enter the VIN to start'}</Text>
+              <Text style={st.h2}>{mode === 'video' ? 'Upload the walkaround video to start' : 'Enter the VIN to start'}</Text>
               <Text style={st.small}>
-                The full vehicle form opens here by itself as soon as {mode === 'video' ? 'AI has read the video' : 'the VIN is decoded'}, already filled in. Nothing to tap.
+                {mode === 'video'
+                  ? 'Once AI processes your video, your completed vehicle form opens here automatically.'
+                  : 'The full vehicle form opens here by itself as soon as the VIN is decoded, already filled in. Nothing to tap.'}
               </Text>
               <Pressable onPress={() => setFormOpen(true)} hitSlop={8} accessibilityRole="button">
                 <Text style={st.link}>Fill in the form without a VIN lookup →</Text>

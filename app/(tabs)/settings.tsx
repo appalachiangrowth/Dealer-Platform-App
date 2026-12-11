@@ -13,14 +13,14 @@ import { Button, Card, ErrorView, Field, Input, Loading, Notice, Screen, Section
 import { fullHours, HoursEditor, hoursProblems } from '../../src/components/HoursEditor';
 
 /** Business details synced with GET / PATCH /dealer/settings (backend/src/tenants/settings.fields.ts) */
-type Form = { name: string; phone: string; email: string; siteUrl: string; street: string; city: string; state: string; zip: string; logo: string; hours: Required<Hours> };
-const TEXT_KEYS = ['name', 'phone', 'email', 'siteUrl', 'street', 'city', 'state', 'zip', 'logo'] as const;
+type Form = { name: string; phone: string; email: string; siteUrl: string; street: string; city: string; state: string; zip: string; logo: string; defaultProcessingFee: string; hours: Required<Hours> };
+const TEXT_KEYS = ['name', 'phone', 'email', 'siteUrl', 'street', 'city', 'state', 'zip', 'logo', 'defaultProcessingFee'] as const;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function formFrom(a: SettingsAnswer): Form {
   const s = a.settings;
   const t = (k: (typeof TEXT_KEYS)[number]) => (typeof s[k] === 'string' ? (s[k] as string) : '');
-  return { name: t('name'), phone: t('phone'), email: t('email'), siteUrl: t('siteUrl'), street: t('street'), city: t('city'), state: t('state'), zip: t('zip'), logo: t('logo'), hours: fullHours(s.hours) };
+  return { name: t('name'), phone: t('phone'), email: t('email'), siteUrl: t('siteUrl'), street: t('street'), city: t('city'), state: t('state'), zip: t('zip'), logo: t('logo'), defaultProcessingFee: t('defaultProcessingFee'), hours: fullHours(s.hours) };
 }
 
 export default function BusinessTab() {
@@ -75,6 +75,7 @@ export default function BusinessTab() {
     if (!form.name.trim()) e.name = 'Enter your dealership name.';
     if (form.email.trim() && !EMAIL_RE.test(form.email.trim())) e.email = 'This email address does not look right.';
     if (form.siteUrl.trim() && !/^https?:\/\/\S+\.\S+/i.test(form.siteUrl.trim())) e.siteUrl = 'Start the website address with https://';
+    if (form.defaultProcessingFee.trim() && !/^\d{1,7}(\.\d{1,2})?$/.test(form.defaultProcessingFee.replace(/[$,\s]/g, ''))) e.defaultProcessingFee = 'Enter the fee as a dollar amount, e.g. 499.';
     const bad = hoursProblems(form.hours);
     if (bad.length) e.hours = `Use HH:MM (24-hour) times for: ${bad.join(', ')}.`;
     setErrors(e);
@@ -89,11 +90,7 @@ export default function BusinessTab() {
 
   // Logo: POST /dealer/media?folder=site (field "files") → url, then PATCH /dealer/settings { logo }
   const pickLogo = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Photo access needed', 'Allow photo access in your phone settings to choose a logo.');
-      return;
-    }
+    // the system photo picker needs no photo-library permission
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
     if (r.canceled || !r.assets?.length) return;
     const a = r.assets[0];
@@ -136,19 +133,8 @@ export default function BusinessTab() {
   const handleDeleteAccount = async () => {
     setIsDeleting(true);
     try {
-      // Attempt endpoint variants for account deletion
-      let deleted = false;
-      try {
-        await api('/dealer/auth/account', { method: 'DELETE' });
-        deleted = true;
-      } catch (err: unknown) {
-        if (err instanceof ApiError && (err.status === 404 || err.status === 405 || err.status === 501)) {
-          await api('/dealer/account', { method: 'DELETE' });
-          deleted = true;
-        } else {
-          throw err;
-        }
-      }
+      // DELETE /auth/account (backend auth.controller.ts — also answered at /dealer/auth/account)
+      await api('/auth/account', { method: 'DELETE' });
       notify(true);
       Alert.alert('Account Deleted', 'Your account and associated data have been permanently removed.', [
         {
@@ -322,6 +308,24 @@ export default function BusinessTab() {
               </Field>
             </View>
           </View>
+        </Card>
+
+        <Card>
+          <SectionTitle>Vehicle pricing</SectionTitle>
+          <Field
+            label="Default processing fee ($)"
+            error={errors.defaultProcessingFee}
+            hint="Filled in automatically on every new vehicle; you can still change it on a single vehicle. Never added to the price sent to CarGurus. Leave empty if you do not charge one."
+          >
+            <Input
+              value={form.defaultProcessingFee}
+              onChangeText={(t) => set('defaultProcessingFee', t.replace(/[^0-9.]/g, ''))}
+              keyboardType="decimal-pad"
+              placeholder="e.g. 499"
+              invalid={!!errors.defaultProcessingFee}
+              editable={canEdit}
+            />
+          </Field>
         </Card>
 
         <Card>

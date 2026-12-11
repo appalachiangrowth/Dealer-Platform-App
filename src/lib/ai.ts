@@ -1,6 +1,8 @@
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import { Directory, File, Paths } from 'expo-file-system';
 import * as VideoThumbnails from 'expo-video-thumbnails';
-import { api } from './api';
+import { api, auth } from './api';
+import { getApiUrl } from './config';
 import type { VinDecode } from './types';
 
 /**
@@ -13,11 +15,15 @@ import type { VinDecode } from './types';
  *   POST /dealer/ai/analyze-video         { frames: [{ data }], audio }                 ≤ 10 frames per part → { findings }
  *   POST /dealer/ai/read-closeups         { images: [{ kind, data }] }                  ≤ 4 pictures (VIN sticker, odometer)
  *   POST /dealer/ai/write-description     { facts }                                     → { text }
+ *   POST /dealer/ai/walkaround  (multipart "video")  → { id, status }  ·  GET /dealer/ai/walkaround/:id → { status, step, result }
+ *   GET  /dealer/ai/walkaround/:id/photo/:file  (JPEG)  — the walkaround on the server, like the web portal
  *   GET  /dealer/vehicles/vin-check?vin=&id=                                            → { status: none | active | sold, vehicle }
  *   POST /dealer/media  (multipart, field "files")                                      → { files: [{ url }] }   (photos, on save)
  *   POST /dealer/vehicles  /  PATCH /dealer/vehicles/:id                                (JSON, same body as the web)
  *
- * The video never leaves the phone: still pictures are taken from it here and only those small JPEGs go to the AI.
+ * Walkaround video: uploaded to the server first (FFmpeg + AI once per video, the same stored photos on every portal,
+ * exactly like the web portal). Only when the server can't do it (older backend / no FFmpeg) are still pictures taken
+ * from it on the phone and those small JPEGs sent to the AI.
  */
 export type AiStatus = { hasKey: boolean; provider: string; model: string; video: boolean; voice: boolean };
 
@@ -69,11 +75,20 @@ export const MAX_AI_PHOTOS = 40;
 export const MAX_PHOTOS = 60;
 export const MIN_VIDEO_MS = 3000;
 
-export const ANGLE_ORDER = ['front_left', 'front', 'front_right', 'right', 'rear_right', 'rear', 'rear_left', 'left', 'wheel', 'interior_front', 'dashboard', 'odometer', 'console', 'front_seats', 'rear_seats', 'trunk', 'engine', 'detail', 'damage', 'other', 'document', 'vin_label'];
+export const ANGLE_ORDER = [
+  // the walkaround video's 16-slot angle names (from the server walkaround)
+  'front_right_three_quarter', 'front_left_three_quarter', 'left_side_profile', 'rear_left_three_quarter',
+  'rear_right_three_quarter', 'right_side_profile', 'instrument_cluster', 'dashboard_wide', 'rear_seats_straight', 'rear_seats_side_angle',
+  'front_left', 'front', 'front_right', 'right', 'rear_right', 'rear', 'rear_left', 'left', 'wheel', 'interior_front', 'dashboard', 'odometer', 'console', 'front_seats', 'rear_seats', 'trunk', 'engine', 'detail', 'damage', 'other', 'document', 'vin_label'];
 export const ANGLE_LABEL: Record<string, string> = {
   front_left: 'Front ¾', front: 'Front', front_right: 'Front ¾ (right)', left: 'Left side', right: 'Right side', rear_left: 'Rear ¾ (left)', rear: 'Rear', rear_right: 'Rear ¾',
   wheel: 'Wheel', interior_front: 'Interior', dashboard: 'Dashboard', odometer: 'Odometer', console: 'Screen / console', front_seats: 'Front seats', rear_seats: 'Back seats',
   trunk: 'Trunk', engine: 'Engine', detail: 'Detail', damage: 'Damage', vin_label: 'VIN sticker', document: 'Paperwork', other: 'Other',
+  front_three_quarter: 'Front ¾', side_driver: 'Driver side', side_passenger: 'Passenger side', rear_three_quarter: 'Rear ¾', wheels: 'Wheel',
+  interior_rear: 'Back seats', engine_or_trunk: 'Engine / trunk', side: 'Side',
+  front_right_three_quarter: 'Front right ¾', front_left_three_quarter: 'Front left ¾', left_side_profile: 'Left side',
+  rear_left_three_quarter: 'Rear left ¾', rear_right_three_quarter: 'Rear right ¾', right_side_profile: 'Right side',
+  instrument_cluster: 'Instrument cluster', dashboard_wide: 'Dashboard', rear_seats_straight: 'Rear seats', rear_seats_side_angle: 'Rear seats (side)',
 };
 
 let PHOTO_ID = 0;
@@ -288,4 +303,89 @@ export function videoPhotos(frames: Frame[], f: Findings): Photo[] {
     return { id: nextPhotoId(), uri: fm.uri, width: fm.width, height: fm.height, name: `video-${x.n}.jpg`, mimeType: 'image/jpeg', data: fm.data, t: fm.t, angle: x.angle, quality: x.quality };
   });
   return arrangePhotos(out, null);
+}
+
+/* ---------------- walkaround video on the server (dealer-portal/lib/ai.ts: walkaroundUpload …) ---------------- */
+export type WalkPhoto = { file: string; n: number; t: number; angle: string; label: string; slot: string; group: number; score: number; manual?: boolean };
+export type WalkResult = { v: string; id: string; dur: number; checked: number; candidates: number; findings: Findings; closeups: Closeups | null; photos: WalkPhoto[]; missing: string[]; turned: number };
+export type WalkStatus = { id: string; status: 'queued' | 'running' | 'done' | 'error'; step?: string; detail?: string; error?: string; result?: WalkResult };
+export type WalkError = { status: number; message: string; code?: string };
+/** server angle names → the app's photo angles (tile labels) */
+export const WALK_ANGLE: Record<string, string> = {
+  left_side: 'left_side_profile', right_side: 'right_side_profile', rear_seats_side: 'rear_seats_side_angle', interior_detail: 'interior_front', exterior_detail: 'detail',
+};
+/** the outside angles the server reports as not filmed (filming tip) */
+export const WALK_MISSING_LABEL: Record<string, string> = {
+  front_right_three_quarter: 'front right ¾', front_left_three_quarter: 'front left ¾', front: 'front', left_side: 'left side',
+  rear_left_three_quarter: 'rear left ¾', rear: 'rear', rear_right_three_quarter: 'rear right ¾', right_side: 'right side',
+};
+
+function authHeaders(): Record<string, string> {
+  const h: Record<string, string> = { Accept: 'application/json' };
+  const t = auth.token();
+  if (t) h.Authorization = `Bearer ${t}`;
+  const tenant = auth.supportTenant();
+  if (tenant) h['X-Tenant-Id'] = tenant;
+  return h;
+}
+
+/**
+ * Uploads the walkaround video (multipart field "video", up to 700 MB) with progress. Resolves with the job state
+ * (status "done" with the stored result when this exact video was processed before, on any portal); rejects with a
+ * WalkError (code "NO_FFMPEG" or status 404 = the server can't do it: use the phone method).
+ */
+export function walkaroundUpload(video: { uri: string; name?: string | null; mimeType?: string | null }, onProgress: (pct: number) => void): Promise<WalkStatus> {
+  return new Promise((resolve, reject) => {
+    const ext = (video.uri.split(/[?#]/)[0].match(/\.([a-zA-Z0-9]{2,5})$/) || [])[1]?.toLowerCase() || 'mp4';
+    const type = video.mimeType || (ext === 'mov' ? 'video/quicktime' : 'video/mp4');
+    const fd = new FormData();
+    // React Native file part: { uri, name, type }
+    fd.append('video', { uri: video.uri, name: video.name || `walkaround.${ext}`, type } as unknown as Blob);
+    fd.append('snapTimes', '[]');
+    const x = new XMLHttpRequest();
+    x.open('POST', `${getApiUrl()}/dealer/ai/walkaround`);
+    const h = authHeaders();
+    for (const k of Object.keys(h)) x.setRequestHeader(k, h[k]);
+    x.timeout = 30 * 60 * 1000;
+    x.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) onProgress(Math.round((e.loaded / e.total) * 100));
+    };
+    x.onload = () => {
+      let d: { message?: string | string[]; code?: string } | null = null;
+      try {
+        d = JSON.parse(x.responseText);
+      } catch {
+        /* not JSON */
+      }
+      if (x.status === 401) void auth.clear();
+      if (x.status >= 200 && x.status < 300 && d) resolve(d as unknown as WalkStatus);
+      else reject({ status: x.status, message: (d && (Array.isArray(d.message) ? d.message.join(', ') : d.message)) || 'The video upload failed.', code: d?.code } as WalkError);
+    };
+    x.onerror = () => reject({ status: 0, message: 'The video upload failed (network). Please try again.' } as WalkError);
+    x.ontimeout = () => reject({ status: 0, message: 'The video upload took too long. Please try again on a faster connection (Wi-Fi).' } as WalkError);
+    x.send(fd);
+  });
+}
+
+/** the job's state (and its result once done) */
+export const walkaroundStatus = (id: string) => api<WalkStatus>(`/dealer/ai/walkaround/${encodeURIComponent(id)}`);
+
+/** one stored listing photo of a processed walkaround, saved on the phone (it is uploaded with the vehicle on save) */
+export async function walkaroundPhoto(id: string, file: string): Promise<string> {
+  const dir = new Directory(Paths.cache, 'walkaround');
+  if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+  const dest = new File(dir, `${id.replace(/[^A-Za-z0-9_-]/g, '')}-${file.replace(/[^A-Za-z0-9_.-]/g, '')}`);
+  if (dest.exists && dest.size > 0) return dest.uri;
+  for (let tryN = 0; ; tryN++) {
+    try {
+      const out = await File.downloadFileAsync(`${getApiUrl()}/dealer/ai/walkaround/${encodeURIComponent(id)}/photo/${encodeURIComponent(file)}`, dest, {
+        headers: authHeaders(),
+        idempotent: true,
+      });
+      return out.uri;
+    } catch (e) {
+      if (tryN >= 2) throw new Error(`A photo could not be loaded (${(e as Error).message}).`);
+      await new Promise((res) => setTimeout(res, 1000));
+    }
+  }
 }

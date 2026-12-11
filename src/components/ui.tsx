@@ -105,7 +105,7 @@ export function Cell({ children, full }: { children: React.ReactNode; full?: boo
   return <View style={full ? s.cellFull : s.cell}>{children}</View>;
 }
 
-export function Input({ invalid, dense, style, ...p }: TextInputProps & { invalid?: boolean; dense?: boolean; ref?: React.Ref<TextInput> }) {
+export function Input({ invalid, dense, style, ...p }: TextInputProps & { invalid?: boolean; dense?: boolean; ref?: React.Ref<React.ComponentRef<typeof TextInput>> }) {
   return <TextInput placeholderTextColor={C.faint} {...p} style={[s.input, dense && s.inputDense, p.multiline && s.inputMulti, invalid && { borderColor: C.bad }, style]} />;
 }
 

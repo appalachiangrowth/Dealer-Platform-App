@@ -47,6 +47,18 @@ export interface Vehicle {
   horsepower?: string;
   doors?: string;
   seats?: string;
+  mpg?: string;
+  fuelTank?: string;
+  owners?: string;
+  accidents?: string;
+  dealLabel?: string;
+  msrp?: number | string | null;
+  /** the processing fee is kept in extra.processingFee */
+  processingFee?: number | string | null;
+  extra?: Record<string, unknown> | null;
+  safetyFeatures?: string[];
+  metaTitle?: string;
+  metaDescription?: string;
   drivetrain: string;
   transmission: string;
   fuelType: string;
@@ -71,6 +83,79 @@ export interface VehicleList {
   cargurusOn: boolean;
   channels: { cargurus: boolean; marketplace: boolean; websiteOnly: boolean };
   counts: { PUBLISHED: number; DRAFT: number; SOLD: number; cgReady: number; cgExcluded: number };
+}
+
+/* ---------------- Leads & Inquiries (backend/src/leads) ---------------- */
+export type LeadStatus = 'UNREAD' | 'READ' | 'REPLIED' | 'CLOSED';
+export interface LeadActivity { intentScore: 'HOT' | 'WARM' | 'COLD'; score: number; vehiclesViewed: number; totalViews: number; isRepeatVisitor: boolean; sessions: number }
+export interface Lead {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  topic: string;
+  message: string;
+  page: string;
+  status: LeadStatus;
+  notes?: string;
+  photos?: string[];
+  emailed?: boolean;
+  createdAt: string;
+  vehicle?: { id: string; year: number | null; make: string; model: string; trim?: string; stockNumber?: string; slug?: string } | null;
+  _count?: { replies: number };
+  activity?: LeadActivity | null;
+}
+export interface LeadReply { id: string; body: string; sentBy: string; createdAt: string }
+/** GET /dealer/leads */
+export interface LeadList { items: Lead[]; total: number; page: number; pageSize: number; unread: number }
+/** GET /dealer/leads/:id */
+export type LeadDetail = Lead & { replies: LeadReply[] };
+
+/* ---------------- Deals / Bill of Sale (backend/src/deals) ---------------- */
+export type DealStatus = 'DRAFT' | 'COMPLETED';
+export interface Deal {
+  id: string;
+  dealNumber: string;
+  status: DealStatus;
+  vehicleId: string | null;
+  vehicleSnapshot: { id?: string; year?: number | string; make?: string; model?: string; trim?: string; vin?: string; stockNumber?: string; mileage?: number | null; price?: number | null; exteriorColor?: string };
+  saleDate: string;
+  buyerFullName: string;
+  buyerFirstName?: string;
+  buyerLastName?: string;
+  buyerEmail: string;
+  buyerPhone: string;
+  buyerAddress: string;
+  buyerCity: string;
+  buyerState: string;
+  buyerZip: string;
+  buyerLicenseNumber: string;
+  buyerLicenseState: string;
+  salePrice: number;
+  tradeInAllowance: number;
+  tradeInPayoff: number;
+  docFee: number;
+  titleRegFee: number;
+  otherFees: number;
+  salesTaxRate: number;
+  salesTaxAmount: number;
+  downPayment: number;
+  totalPrice: number;
+  balanceDue: number;
+  paymentMethod: 'CASH' | 'FINANCE' | 'OUTSIDE_LIEN';
+  lienholderName?: string;
+  odometerReading: number | null;
+  odometerStatus: 'ACTUAL' | 'EXCEEDS_LIMITS' | 'NOT_ACTUAL';
+  warrantyType: 'AS_IS' | 'WARRANTY';
+  stateCode: string;
+  notes: string;
+  createdAt?: string;
+}
+/** GET /dealer/deals/new?vehicleId= */
+export interface DealPrefill {
+  deal: Partial<Deal> & Record<string, unknown>;
+  dealer: { name: string; legalName: string; address: string; phone: string; email: string; licenseNumber: string };
+  forms: { kind: string; title: string }[];
 }
 
 /** GET /dealer/dashboard */

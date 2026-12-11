@@ -106,12 +106,8 @@ export function PhotoManager({ value, onChange, onBusyChange, error }: {
     if (!r.canceled && r.assets?.length) add(r.assets);
   };
 
+  // the system photo picker needs no photo-library permission (Android photo picker / iOS PHPicker)
   const pickPhotos = async () => {
-    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Photo access needed', 'Allow photo access in your phone settings to choose vehicle photos.');
-      return;
-    }
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: 30, orderedSelection: true, quality: 0.85 });
     if (!r.canceled && r.assets?.length) add(r.assets);
   };

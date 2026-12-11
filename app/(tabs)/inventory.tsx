@@ -11,7 +11,7 @@ import { looksLikeQuestion } from '../../src/lib/search';
 import { Badge, Button, Chip, Empty, ErrorView, Loading, Notice, StatusBadge, tap } from '../../src/components/ui';
 
 type Filter = '' | VehicleStatus;
-const FILTERS: [Filter, string][] = [['', 'All'], ['PUBLISHED', 'Available'], ['DRAFT', 'Pending'], ['SOLD', 'Sold']];
+const FILTERS: [Filter, string][] = [['', 'All'], ['PUBLISHED', 'For sale'], ['DRAFT', 'Drafts'], ['SOLD', 'Sold']];
 
 function useDebounced<T>(value: T, ms: number): T {
   const [v, setV] = useState(value);

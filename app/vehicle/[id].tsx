@@ -2,7 +2,7 @@ import React from 'react';
 import { Alert, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Facebook, Pencil, Trash2 } from 'lucide-react-native';
+import { Facebook, FileSignature, Pencil, Trash2 } from 'lucide-react-native';
 import { api, mediaUrl } from '../../src/lib/api';
 import { C, R } from '../../src/lib/theme';
 import { miles, money, STATUSES, STATUS_LABEL, vehicleName } from '../../src/lib/format';
@@ -86,11 +86,11 @@ export default function VehicleDetails() {
         <Text style={st.price}>{money(v.price)}</Text>
         <Text style={st.meta}>
           {miles(v.mileage)}
-          {v.stockNumber ? ` · Stock ${v.stockNumber}` : ''}
+          {v.stockNumber ? ` · Stock # ${v.stockNumber}` : ''}
         </Text>
         <View style={st.badges}>
           <StatusBadge status={v.status} />
-          {v.syndicateCargurus !== false ? <Badge label="CarGurus" tone="info" /> : null}
+          {v.dealLabel ? <Badge label={v.dealLabel} tone="ok" /> : null}
           {v.syndicateFacebook !== false ? <Badge label="Facebook" tone="info" /> : null}
           <Badge label={`${v.images.length} photo${v.images.length === 1 ? '' : 's'}`} />
         </View>
@@ -114,6 +114,9 @@ export default function VehicleDetails() {
           icon={<Facebook size={18} color="#FFFFFF" />}
           onPress={() => router.push({ pathname: '/(tabs)/facebook', params: { vehicleId: v.id } })}
         />
+        {v.status !== 'SOLD' ? (
+          <Button title="Sell car" variant="secondary" icon={<FileSignature size={18} color={C.ink} />} onPress={() => router.push({ pathname: '/deals/new', params: { vehicleId: v.id } })} />
+        ) : null}
         <Button title="Delete Vehicle" variant="secondary" icon={<Trash2 size={18} color={C.bad} />} onPress={confirmDelete} loading={del.isPending} />
       </View>
 
@@ -121,20 +124,29 @@ export default function VehicleDetails() {
         <SectionTitle>Details</SectionTitle>
         <Row k="VIN" v={v.vin} />
         <Row k="Stock #" v={v.stockNumber} />
+        <Row k="Vehicle type" v={v.vehicleType} />
+        <Row k="Body style" v={v.bodyStyle} />
         <Row k="Condition" v={v.condition} />
         <Row k="Certified Pre-Owned" v={v.certified ? 'Yes' : 'No'} />
-        <Row k="Exterior Color" v={v.exteriorColor} />
-        <Row k="Interior Color" v={v.interiorColor} />
-        <Row k="Body Style" v={v.bodyStyle} />
+        <Row k="MSRP" v={v.msrp ? money(v.msrp) : ''} />
+        <Row k="Processing fee" v={Number((v.extra as { processingFee?: number } | null | undefined)?.processingFee) > 0 ? money((v.extra as { processingFee: number }).processingFee) : ''} />
+        <Row k="Exterior color" v={v.exteriorColor} />
+        <Row k="Interior color" v={v.interiorColor} />
         <Row k="Transmission" v={v.transmission} />
         <Row k="Drivetrain" v={v.drivetrain} />
-        <Row k="Fuel Type" v={v.fuelType} />
+        <Row k="Fuel type" v={v.fuelType} />
         <Row k="Engine" v={v.engine} />
+        <Row k="Horsepower" v={v.horsepower} />
+        <Row k="Fuel economy" v={v.mpg} />
+        <Row k="Doors" v={v.doors} />
+        <Row k="Seats" v={v.seats} />
+        <Row k="Previous owners" v={v.owners} />
+        <Row k="Accidents reported" v={v.accidents} />
       </Card>
 
       {v.features?.length ? (
         <Card>
-          <SectionTitle>Features</SectionTitle>
+          <SectionTitle>Installed Options</SectionTitle>
           {v.features.map((f, i) => (
             <Text key={`${f}-${i}`} style={st.feature}>• {f}</Text>
           ))}

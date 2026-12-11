@@ -47,7 +47,7 @@ function VehicleRow({ r, onPress }: { r: CgRow; onPress: () => void }) {
       )}
       <View style={{ flex: 1 }}>
         <Text style={st.vname} numberOfLines={1}>{r.name || 'Vehicle'}</Text>
-        <Text style={st.vmeta} numberOfLines={1}>{[r.vin, r.stock && `Stock ${r.stock}`, money(r.price)].filter(Boolean).join(' · ')}</Text>
+        <Text style={st.vmeta} numberOfLines={1}>{[r.vin, r.stock && `Stock # ${r.stock}`, money(r.price)].filter(Boolean).join(' · ')}</Text>
         {r.issues?.length ? (
           r.issues.map((x, i) => (
             <Text key={i} style={st.issue}>

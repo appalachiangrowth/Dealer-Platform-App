@@ -12,8 +12,10 @@
       "bundleIdentifier": "com.dealershipplatform.dealerapp",
       "buildNumber": "1",
       "infoPlist": {
-        "NSCameraUsageDescription": "Take vehicle photos while walking the lot.",
-        "NSPhotoLibraryUsageDescription": "Choose vehicle photos and your dealership logo."
+        "NSCameraUsageDescription": "Take vehicle photos, record walkaround videos, and scan a buyer’s driver’s license.",
+        "NSMicrophoneUsageDescription": "Record sound with your walkaround videos so AI can hear what you say about the vehicle.",
+        "NSPhotoLibraryUsageDescription": "Choose vehicle photos, walkaround videos, and your dealership logo.",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
@@ -25,7 +27,15 @@
       },
       "permissions": [
         "android.permission.CAMERA",
-        "android.permission.READ_MEDIA_IMAGES"
+        "android.permission.RECORD_AUDIO"
+      ],
+      "blockedPermissions": [
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
       ]
     },
     "plugins": [
@@ -43,8 +53,9 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "Take vehicle photos while walking the lot.",
-          "photosPermission": "Choose vehicle photos and your dealership logo."
+          "cameraPermission": "Take vehicle photos, record walkaround videos, and scan a buyer’s driver’s license.",
+          "microphonePermission": "Record sound with your walkaround videos so AI can hear what you say about the vehicle.",
+          "photosPermission": "Choose vehicle photos, walkaround videos, and your dealership logo."
         }
       ]
     ],

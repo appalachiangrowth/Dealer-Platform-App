@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Sparkles, Video } from 'lucide-react-native';
+import { ChevronRight, Keyboard, Sparkles, Video } from 'lucide-react-native';
 import { api } from '../../src/lib/api';
 import { useSession } from '../../src/lib/session';
 import type { AiStatus } from '../../src/lib/ai';
@@ -10,8 +10,8 @@ import { C, R } from '../../src/lib/theme';
 import { Notice, Screen, tap } from '../../src/components/ui';
 
 /**
- * "Add a vehicle": Add with AI (Photos & VIN) or Add with Video (Walkaround Video) — like the web portal's
- * AddVehicleChooser. There is no manual entry: the full form opens on the next screen as soon as the VIN is decoded.
+ * "Add a vehicle" — like the Peerless portal's AddVehicleChooser: Add Manually (Decode VIN + the full form),
+ * Add with AI (photos & VIN) or Add with Video (one walkaround video).
  */
 export default function AddVehicle() {
   const router = useRouter();
@@ -51,18 +51,25 @@ export default function AddVehicle() {
   return (
     <Screen>
       <Text style={st.h}>Add a vehicle</Text>
-      <Text style={st.sub}>Choose how you want to start. The full form opens as soon as the VIN is decoded.</Text>
+      <Text style={st.sub}>Choose how you want to start.</Text>
+      <Option
+        title="Add Manually"
+        text="Enter the VIN and tap Decode VIN to fill in the vehicle details. Check them, then enter the price, mileage, stock number, color, and add photos."
+        icon={<Keyboard size={24} color="#FFFFFF" />}
+        tint={['#0F766E', '#99F6E4', '#F0FDFA']}
+        onPress={() => router.replace('/vehicle/new')}
+      />
       <Option
         title="Add with AI"
-        text="Type or paste the VIN and add your photos. The VIN fills in the details, AI reads the photos for colors, mileage and features."
+        badge="Fastest"
+        text="Add vehicle photos and the VIN. AI detects the color, mileage, and features, then fills in the form for you to review."
         icon={<Sparkles size={24} color="#FFFFFF" />}
         tint={['#2563EB', '#BFDBFE', '#F5F9FF']}
         onPress={() => router.replace({ pathname: '/vehicle/ai', params: { mode: 'photos' } })}
       />
       <Option
-        badge="Fastest"
         title="Add with Video"
-        text="Record or choose one walkaround video. AI extracts the VIN, the best photos and the mileage."
+        text="Record or choose one walkaround video. AI detects the VIN, picks the best photos, and reads the mileage."
         icon={<Video size={24} color="#FFFFFF" />}
         tint={['#7C3AED', '#C4B5FD', '#F7F5FF']}
         onPress={() => router.replace({ pathname: '/vehicle/ai', params: { mode: 'video' } })}
@@ -71,8 +78,8 @@ export default function AddVehicle() {
       {aiOff ? (
         <Notice tone="warn">
           {featureOff
-            ? 'AI is not switched on for your dealership. You can still use Add with AI: the VIN lookup works and you fill in the rest.'
-            : 'AI is not set up on the server yet (no AI key in the backend .env). You can still use Add with AI: the VIN lookup works and you fill in the rest.'}
+            ? 'AI is not switched on for your dealership. Use Add Manually: the VIN lookup works and you fill in the rest.'
+            : 'AI is not set up on the server yet. Use Add Manually: the VIN lookup works and you fill in the rest.'}
         </Notice>
       ) : videoOff ? (
         <Notice tone="info">Add with Video needs Gemini, OpenRouter or Qwen as the AI on the server.</Notice>

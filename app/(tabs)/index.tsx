@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
-import { Building2, Car, Facebook, Palette, RefreshCw, Sparkles, Video } from 'lucide-react-native';
+import { Building2, Car, Facebook, FileSignature, Keyboard, Mail, Palette, RefreshCw, Sparkles, Video } from 'lucide-react-native';
 import { api, ApiError, mediaUrl } from '../../src/lib/api';
 import { useSession } from '../../src/lib/session';
 import { C, R } from '../../src/lib/theme';
@@ -113,9 +113,15 @@ export default function Home() {
 
       <View style={st.grid}>
         <Kpi label="Total Vehicles" value={v ? String(total) : '…'} />
-        <Kpi label="Available" value={v ? String(v.published) : '…'} tone="ok" />
-        <Kpi label="Pending" value={v ? String(v.draft) : '…'} tone="warn" />
+        <Kpi label="For sale" value={v ? String(v.published) : '…'} tone="ok" />
+        <Kpi label="Drafts" value={v ? String(v.draft) : '…'} tone="warn" />
         <Kpi label="Sold" value={v ? String(v.sold) : '…'} />
+        <Kpi
+          label="Inquiries · 7 days"
+          value={dash.data ? String(dash.data.leads.last7) : '…'}
+          sub={dash.data ? `${dash.data.leads.unread ? `${dash.data.leads.unread} unread` : 'No unread messages'} · ${dash.data.leads.last30} in 30 days` : undefined}
+          tone={dash.data?.leads.unread ? 'warn' : undefined}
+        />
         <Kpi label="CarGurus Sync" value={cgValue} sub={cgSub} tone={cg.data?.liveCount ? 'ok' : cg.data?.attention.length ? 'warn' : undefined} />
         <Kpi label="Facebook Posting" value={fbValue} sub={fbOn && fb.data?.connection.fbName ? fb.data.connection.fbName : undefined} tone={fbOn ? 'ok' : fb.data ? 'warn' : undefined} />
       </View>
@@ -124,7 +130,10 @@ export default function Home() {
       <View style={st.grid}>
         <Action primary label="Add with AI" icon={<Sparkles size={26} color="#FFFFFF" />} onPress={() => router.push({ pathname: '/vehicle/ai', params: { mode: 'photos' } })} />
         <Action primary tone="#7C3AED" label="Add with Video" icon={<Video size={26} color="#FFFFFF" />} onPress={() => router.push({ pathname: '/vehicle/ai', params: { mode: 'video' } })} />
+        <Action label="Add Manually" icon={<Keyboard size={26} color={C.primary} />} onPress={() => router.push('/vehicle/new')} />
         <Action label="Manage Inventory" icon={<Car size={26} color={C.primary} />} onPress={() => router.push('/(tabs)/inventory')} />
+        <Action label="Leads & Inquiries" icon={<Mail size={26} color={C.primary} />} onPress={() => router.push('/(tabs)/leads')} />
+        <Action label="Deals & Bill of Sale" icon={<FileSignature size={26} color={C.primary} />} onPress={() => router.push('/deals')} />
         <Action label="CarGurus Sync" icon={<RefreshCw size={26} color={C.primary} />} onPress={() => router.push('/(tabs)/cargurus')} />
         <Action label="Facebook Post" icon={<Facebook size={26} color={C.fb} />} onPress={() => router.push('/(tabs)/facebook')} />
         <Action label="Business Details" icon={<Building2 size={26} color={C.primary} />} onPress={() => router.push('/(tabs)/settings')} />

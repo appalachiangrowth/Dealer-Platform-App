@@ -437,7 +437,7 @@ export default function FacebookTab() {
 
         {vehicle ? (
           <>
-            {vehicle.status !== 'PUBLISHED' ? <Notice tone="warn">This vehicle is not Available (for sale). Make it Available before posting.</Notice> : null}
+            {vehicle.status !== 'PUBLISHED' ? <Notice tone="warn">This vehicle is not for sale. Set it to For sale before posting.</Notice> : null}
             <Field label={`Photos (${photos.length} of ${vehicle.images.length} selected, first = cover)`}>
               {vehicle.images.length ? (
                 <View style={st.photoGrid}>

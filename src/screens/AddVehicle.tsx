@@ -15,7 +15,7 @@ import { listingDescription } from '../lib/listing-description';
 import type { Vehicle, VinDecode } from '../lib/types';
 import { C, R } from '../lib/theme';
 import { DecodedCard, type DecodedItem } from '../components/DecodedCard';
-import { WalkaroundRecorder, type RecordedVideo } from '../components/WalkaroundRecorder';
+import { WalkaroundRecorder, type CapturedPhoto, type RecorderResult } from '../components/WalkaroundRecorder';
 import { VoiceInputButton } from '../components/Voice';
 import { Button, Cell, Field, Grid, Input, Notice, Select, notify, s as ui, tap } from '../components/ui';
 
@@ -443,6 +443,10 @@ export function AddVehicleScreen({ manual = false }: { manual?: boolean }) {
   };
 
   /* ---------------- photos + AI (starts by itself) ---------------- */
+  /** a captured photo as a picked image */
+  const snapAsset = (x: CapturedPhoto, i: number): ImagePicker.ImagePickerAsset => ({ uri: x.uri, width: x.width, height: x.height, type: 'image', fileName: `capture-${i + 1}.jpg`, mimeType: 'image/jpeg' });
+  /** a captured photo as a listing photo (its place in the video kept for ordering) */
+  const snapPhoto = (x: CapturedPhoto, i: number): Photo => ({ id: nextPhotoId(), uri: x.uri, width: x.width, height: x.height, name: `capture-${i + 1}.jpg`, mimeType: 'image/jpeg', t: Math.round(x.t * 1000), angle: null, quality: null });
   const addAssets = (assets: ImagePicker.ImagePickerAsset[]) => {
     const room = MAX_PHOTOS - photosRef.current.length;
     if (assets.length > room) Alert.alert('Photo limit', `A vehicle can have up to ${MAX_PHOTOS} photos.`);
@@ -482,11 +486,22 @@ export function AddVehicleScreen({ manual = false }: { manual?: boolean }) {
   /** Record / Upload walkaround video. Photos added before are replaced by the ones taken from the video (asked first). */
   /** Record Video opens the in-app guided recorder (web LandscapeVideoRecorder), not the phone's camera app */
   const [recorderOpen, setRecorderOpen] = useState(false);
-  /** the recorded file goes into the same pipeline as a picked video (upload → frames → AI) */
-  const onRecorded = (v: RecordedVideo) => {
-    setMode('video');
-    const asset: ImagePicker.ImagePickerAsset = { uri: v.uri, width: 1920, height: 1080, type: 'video', duration: v.durationMs, fileName: v.fileName, mimeType: v.mimeType };
-    void handleVideo(asset);
+  /**
+   * Back from the recorder: { video, capturedPhotos }.
+   *  · video (+ photos): the same pipeline as a picked video (upload → frames → AI); the captured photos go up with the
+   *    video as the server's shutter photos, and every one the server does not use is added to the listing photos
+   *  · photos only ("Done · Use Photos"): added to the vehicle's photos like Take Photos
+   */
+  const onRecorded = ({ video, capturedPhotos }: RecorderResult) => {
+    if (video) {
+      setMode('video');
+      const asset: ImagePicker.ImagePickerAsset = { uri: video.uri, width: 1920, height: 1080, type: 'video', duration: video.durationMs, fileName: video.fileName, mimeType: video.mimeType };
+      void handleVideo(asset, capturedPhotos);
+      return;
+    }
+    if (!capturedPhotos.length) return;
+    if (modeRef.current === 'video' && !videoInfo) setMode('photos');
+    addAssets(capturedPhotos.map(snapAsset));
   };
   const startVideo = async (from: 'camera' | 'library' | 'system') => {
     if (!canVideo) return;
@@ -628,10 +643,18 @@ export function AddVehicleScreen({ manual = false }: { manual?: boolean }) {
    * upright, photos chosen by score, the same stored photos in the same order as on the web portal.
    * Returns null when this server can't do it (FFmpeg not installed, or an older backend): the phone method runs.
    */
-  const videoOnServer = async (a: ImagePicker.ImagePickerAsset, live: () => boolean): Promise<{ findings: Findings; photos: Photo[]; closeups: Closeups | null; missing: string[] } | null | 'stale'> => {
+  const videoOnServer = async (
+    a: ImagePicker.ImagePickerAsset,
+    live: () => boolean,
+    snaps: CapturedPhoto[] = [],
+  ): Promise<{ findings: Findings; photos: Photo[]; closeups: Closeups | null; missing: string[] } | null | 'stale'> => {
     let stt: WalkStatus;
     try {
-      stt = await walkaroundUpload({ uri: a.uri, name: a.fileName, mimeType: a.mimeType }, (pct) => live() && vstep('read', 'run', `Uploading the video (${pct}%)`));
+      stt = await walkaroundUpload(
+        { uri: a.uri, name: a.fileName, mimeType: a.mimeType },
+        (pct) => live() && vstep('read', 'run', `Uploading the video${snaps.length ? ` and ${snaps.length} photo${snaps.length > 1 ? 's' : ''}` : ''} (${pct}%)`),
+        snaps.map((x) => ({ uri: x.uri, t: x.t })),
+      );
     } catch (e) {
       const err = e as WalkError;
       if (err?.code === 'NO_FFMPEG' || err?.status === 404) return null;
@@ -671,17 +694,31 @@ export function AddVehicleScreen({ manual = false }: { manual?: boolean }) {
       out.push({ id: nextPhotoId(), uri, width: 0, height: 0, name: `${p.file.replace(/\.[a-z0-9]+$/i, '')}.jpg`, mimeType: 'image/jpeg', t: Math.round((p.t || 0) * 1000), angle: WALK_ANGLE[p.angle] || p.angle, quality: null });
       if (!live()) return 'stale';
     }
+    // captured photos the server did not pick (matched by their time in the video) are added after its photos
+    const usedTimes = r.photos.filter((p) => p.manual).map((p) => p.t || 0);
+    const extra = snaps.filter((x) => {
+      const i = usedTimes.findIndex((t) => Math.abs(t - x.t) < 0.05);
+      if (i < 0) return true;
+      usedTimes.splice(i, 1);
+      return false;
+    });
+    const added = extra.slice(0, Math.max(0, MAX_PHOTOS - out.length)).map(snapPhoto);
+    out.push(...added);
     manualOrder.current = false;
-    // already in the dealership order (cover first, then front · side & rear · interior · cargo / engine / wheel)
+    // already in the dealership order (cover first, then front · side & rear · interior · cargo / engine / wheel); then the other captured photos
     setPhotos(out);
-    vstep('photos', 'ok', `${out.length} photos chosen and arranged, best cover first`);
+    vstep('photos', 'ok', `${out.length} photos chosen and arranged, best cover first${snaps.length ? ` (with your ${snaps.length} captured photo${snaps.length > 1 ? 's' : ''})` : ''}`);
     return { findings: r.findings || {}, photos: out, closeups: r.closeups || null, missing: (r.missing || []).map((m) => WALK_MISSING_LABEL[m] || m) };
   };
 
-  const handleVideo = async (a: ImagePicker.ImagePickerAsset) => {
+  const handleVideo = async (a: ImagePicker.ImagePickerAsset, snaps: CapturedPhoto[] = []) => {
     const durationMs = a.duration || 0;
     if (durationMs && durationMs < MIN_VIDEO_MS) {
-      Alert.alert('Video too short', 'Film at least 30 seconds around the car.');
+      Alert.alert('Video too short', `Film at least 30 seconds around the car.${snaps.length ? ' Your captured photos were added.' : ''}`);
+      if (snaps.length) {
+        setMode('photos');
+        addAssets(snaps.map(snapAsset));
+      }
       return;
     }
     const name = a.fileName || 'Walkaround video';
@@ -703,7 +740,7 @@ export function AddVehicleScreen({ manual = false }: { manual?: boolean }) {
       let missing: string[] = [];
       // the server first (the same stored photos on every portal); the phone method only when the server can't
       vstep('read', 'run', 'Uploading the video');
-      const srv = await videoOnServer(a, live);
+      const srv = await videoOnServer(a, live, snaps);
       if (srv === 'stale') return;
       if (srv) {
         findings = srv.findings;
@@ -726,6 +763,8 @@ export function AddVehicleScreen({ manual = false }: { manual?: boolean }) {
         const clP: Promise<Closeups | null> = readCloseups(frames, r0.findings).catch(() => null);
         vstep('photos', 'run');
         chosen = videoPhotos(frames, r0.findings);
+        // the photos captured in the recorder, after the ones taken from the video
+        chosen = [...chosen, ...snaps.slice(0, Math.max(0, MAX_PHOTOS - chosen.length)).map(snapPhoto)];
         manualOrder.current = false;
         setPhotos(chosen);
         vstep('photos', 'ok', `${chosen.length} photos chosen and arranged, best cover first`);
@@ -780,6 +819,12 @@ export function AddVehicleScreen({ manual = false }: { manual?: boolean }) {
       setAiErr((e as Error).message);
       setVsteps((cur) => Object.fromEntries(Object.entries(cur).map(([k, x]) => [k, x.st === 'run' ? { ...x, st: 'err' as const } : x])));
       setVNotes([{ tone: 'bad', text: (e as Error).message || 'The video could not be read.' }]);
+      // the captured photos are never lost: keep them even when the video could not be read
+      if (snaps.length && live()) {
+        const have = new Set(photosRef.current.map((p) => p.uri));
+        const keep = snaps.filter((x) => !have.has(x.uri)).map(snapPhoto);
+        if (keep.length) setPhotos([...photosRef.current, ...keep].slice(0, MAX_PHOTOS));
+      }
     }
   };
 
@@ -1690,7 +1735,7 @@ export function AddVehicleScreen({ manual = false }: { manual?: boolean }) {
           ) : null}
         </View>
       </ScrollView>
-      <WalkaroundRecorder open={recorderOpen} onClose={() => setRecorderOpen(false)} onVideoReady={onRecorded} onUseSystemCamera={() => void startVideo('system')} />
+      <WalkaroundRecorder open={recorderOpen} onClose={() => setRecorderOpen(false)} onDone={onRecorded} onUseSystemCamera={() => void startVideo('system')} />
     </KeyboardAvoidingView>
   );
 }

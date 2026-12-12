@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, Animated, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { CameraView, useCameraPermissions, useMicrophonePermissions } from 'expo-camera';
+import * as VideoThumbnails from 'expo-video-thumbnails';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { useKeepAwake } from 'expo-keep-awake';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
-import { Check, CircleHelp, MicOff, RotateCcw, SwitchCamera, X, Zap, ZapOff } from 'lucide-react-native';
+import { Camera, Check, CircleHelp, Images, MicOff, RotateCcw, SwitchCamera, X, Zap, ZapOff } from 'lucide-react-native';
 import { tap } from './ui';
 
 /**
@@ -26,11 +27,19 @@ import { tap } from './ui';
  * warnings. Photos during recording are not taken here; close-ups are added with Take Photos afterwards.
  */
 export type RecordedVideo = { uri: string; durationMs: number; fileName: string; mimeType: string };
+/**
+ * A still photo snapped with "Capture Photo" (before or while recording). `t` = seconds into the video when it was
+ * taken (0 before recording) — sent to the server with the video as snapTimes, like the web portal's shutter photos.
+ */
+export type CapturedPhoto = { uri: string; width: number; height: number; t: number; fromVideo?: boolean };
+/** what the recorder hands back: the video (null when only photos were taken) and every captured photo */
+export type RecorderResult = { video: RecordedVideo | null; capturedPhotos: CapturedPhoto[] };
 
 type Props = {
   open: boolean;
   onClose: () => void;
-  onVideoReady: (video: RecordedVideo) => void;
+  /** "Use Video" (video + photos) or "Done · Use Photos" (photos only) */
+  onDone: (result: RecorderResult) => void;
   /** "Use Phone Camera App instead" (the old way), e.g. when the in-app camera can't open */
   onUseSystemCamera?: () => void;
 };
@@ -46,12 +55,14 @@ const GUIDE_STEPS: { icon: string; title: string; text: string }[] = [
   },
   {
     icon: '📸',
-    title: 'Add Close-Up Photos After Recording',
-    text: 'Use Take Photos to add clear photos of the vehicle’s corners, interior, wheels, odometer, and VIN. These photos are added to the photos captured from your video.',
+    title: 'Tap “Capture Photo” Anytime',
+    text: 'Tap the camera button under your right thumb anytime — before or while recording — to snap clear close-ups of the vehicle’s corners, interior, wheels, odometer, and VIN. These photos are automatically added to the photos captured from your video.',
   },
 ];
 /** the angle strip under the top bar (web, word for word apart from the shutter hint) */
-const ANGLE_STRIP = 'Pause 1–2s: Front R 3/4 → Front L 3/4 → Front → Left → Rear L 3/4 → Rear → Rear R 3/4 → Right → Wheel → Cluster & Dash → Trunk → Seats → Engine';
+const ANGLE_STRIP = 'Pause 1–2s: Front R 3/4 → Front L 3/4 → Front → Left → Rear L 3/4 → Rear → Rear R 3/4 → Right → Wheel → Cluster & Dash → Trunk → Seats → Engine · 📸 any time';
+/** photos per session (the server reads up to 20 with the video; the rest are added to the listing as they are) */
+const MAX_SNAPS = 40;
 /** web walkGuide.ts timing without compass / detector */
 const ROUND1_S = 60;
 const ROUND2_S = 40;
@@ -115,7 +126,7 @@ function ProgressRing({ value, label }: { value: number; label: string }) {
 }
 
 /** the recorded video, playing in a loop, with the web's Record Again / Use Video */
-function Preview({ uri, seconds, onRetake, onUse }: { uri: string; seconds: number; onRetake: () => void; onUse: () => void }) {
+function Preview({ uri, seconds, snaps, onRetake, onUse }: { uri: string; seconds: number; snaps: number; onRetake: () => void; onUse: () => void }) {
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
     p.play();
@@ -138,7 +149,7 @@ function Preview({ uri, seconds, onRetake, onUse }: { uri: string; seconds: numb
           </Pressable>
           <Pressable onPress={onUse} style={({ pressed }) => [st.btn, { backgroundColor: '#16A34A' }, pressed && { opacity: 0.85 }]} accessibilityRole="button">
             <Check size={18} color="#FFFFFF" />
-            <Text style={st.btnText}>Use Video</Text>
+            <Text style={st.btnText}>Use Video{snaps ? ` + ${snaps} photo${snaps > 1 ? 's' : ''}` : ''}</Text>
           </Pressable>
         </View>
       </View>
@@ -146,7 +157,7 @@ function Preview({ uri, seconds, onRetake, onUse }: { uri: string; seconds: numb
   );
 }
 
-export function WalkaroundRecorder({ open, onClose, onVideoReady, onUseSystemCamera }: Props) {
+export function WalkaroundRecorder({ open, onClose, onDone, onUseSystemCamera }: Props) {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const [camPerm, requestCam] = useCameraPermissions();
@@ -162,6 +173,18 @@ export function WalkaroundRecorder({ open, onClose, onVideoReady, onUseSystemCam
   const [elapsed, setElapsed] = useState(0);
   const [introOpen, setIntroOpen] = useState(true);
   const [pending, setPending] = useState<{ uri: string; seconds: number } | null>(null);
+  /* Capture Photo */
+  const [snaps, setSnaps] = useState<CapturedPhoto[]>([]);
+  const snapsRef = useRef<CapturedPhoto[]>([]);
+  const [snapToast, setSnapToast] = useState('');
+  const [capturing, setCapturing] = useState(false);
+  /** 'picture' only for a moment, when the phone can't take a picture in video mode before recording */
+  const [camMode, setCamMode] = useState<'video' | 'picture'>('video');
+  /** moments to take from the video afterwards (phones that can't take a picture while recording) */
+  const queuedTimes = useRef<number[]>([]);
+  const readyWaiter = useRef<(() => void) | null>(null);
+  const flash = useRef(new Animated.Value(0)).current;
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const camRef = useRef<CameraView | null>(null);
   const startedAt = useRef(0);
   const elapsedRef = useRef(0);
@@ -180,6 +203,11 @@ export function WalkaroundRecorder({ open, onClose, onVideoReady, onUseSystemCam
     setTorch(false);
     setFacing('back');
     setIntroOpen(true);
+    setSnaps([]);
+    snapsRef.current = [];
+    queuedTimes.current = [];
+    setSnapToast('');
+    setCamMode('video');
   }, [open]);
 
   // landscape for the camera and the preview, portrait for the guide and the rest of the app
@@ -253,16 +281,101 @@ export function WalkaroundRecorder({ open, onClose, onVideoReady, onUseSystemCam
         return;
       }
       if (seconds >= MAX_SECONDS - 1) Alert.alert('3-minute limit reached', 'Recording stopped at 3:00. You can use this video or record again.');
+      if (queuedTimes.current.length) await takeQueued(res.uri);
       setPending({ uri: res.uri, seconds });
       setStage('preview');
     } catch (e) {
       setRecording(false);
+      queuedTimes.current = [];
       if (!cancelled.current) setCamErr((e as Error)?.message || 'The recording stopped unexpectedly. Try again.');
     }
   };
   const stopRecording = () => {
     tap();
     camRef.current?.stopRecording();
+  };
+
+  /* ---------------- Capture Photo (before and while recording) ---------------- */
+  const addSnap = (x: CapturedPhoto) => {
+    snapsRef.current = [...snapsRef.current, x];
+    setSnaps(snapsRef.current);
+  };
+  const toast = (text: string) => {
+    setSnapToast(text);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setSnapToast(''), 1600);
+  };
+  const shutterFlash = () => {
+    flash.setValue(0.85);
+    Animated.timing(flash, { toValue: 0, duration: 260, useNativeDriver: true }).start();
+  };
+  /** resolves at the next onCameraReady (after a camera mode change) */
+  const waitReady = () =>
+    new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, 2500);
+      readyWaiter.current = () => {
+        clearTimeout(t);
+        resolve();
+      };
+    });
+  const capturePhoto = async () => {
+    const cam = camRef.current;
+    if (!cam || !ready || capturing) return;
+    if (snapsRef.current.length + queuedTimes.current.length >= MAX_SNAPS) {
+      toast(`Up to ${MAX_SNAPS} photos`);
+      return;
+    }
+    tap();
+    shutterFlash();
+    setIntroOpen(false);
+    const t = recording ? elapsedRef.current : pending ? pending.seconds : 0;
+    setCapturing(true);
+    try {
+      // the video keeps recording: takePictureAsync does not stop recordAsync
+      const pic = await cam.takePictureAsync({ quality: 0.9, shutterSound: false });
+      if (!pic?.uri) throw new Error('no picture');
+      addSnap({ uri: pic.uri, width: pic.width, height: pic.height, t });
+      toast(`+1 Photo Captured (${snapsRef.current.length + queuedTimes.current.length})`);
+    } catch {
+      if (recording) {
+        // this phone can't take a picture while it records: the still is taken from the video at this moment instead
+        queuedTimes.current = [...queuedTimes.current, t];
+        toast(`+1 Photo — taken from the video at ${fmtSec(t)}`);
+      } else {
+        // video mode can't take pictures on this phone: switch to photo mode for a moment, then back
+        try {
+          setReady(false);
+          setCamMode('picture');
+          await waitReady();
+          const pic = await camRef.current?.takePictureAsync({ quality: 0.9, shutterSound: false });
+          if (pic?.uri) {
+            addSnap({ uri: pic.uri, width: pic.width, height: pic.height, t });
+            toast(`+1 Photo Captured (${snapsRef.current.length})`);
+          } else toast('The photo could not be taken. Try again.');
+        } catch {
+          toast('The photo could not be taken. Try again.');
+        } finally {
+          setReady(false);
+          setCamMode('video');
+          await waitReady();
+        }
+      }
+    } finally {
+      setCapturing(false);
+    }
+  };
+  /** photos queued while recording: taken from the finished video, at the moments the button was tapped */
+  const takeQueued = async (videoUri: string) => {
+    const times = queuedTimes.current;
+    queuedTimes.current = [];
+    for (const t of times) {
+      try {
+        const th = await VideoThumbnails.getThumbnailAsync(videoUri, { time: Math.max(0, Math.round(t * 1000)), quality: 1 });
+        addSnap({ uri: th.uri, width: th.width, height: th.height, t, fromVideo: true });
+      } catch {
+        /* that moment could not be read: the video still has it */
+      }
+    }
   };
 
   const close = useCallback(() => {
@@ -276,8 +389,9 @@ export function WalkaroundRecorder({ open, onClose, onVideoReady, onUseSystemCam
       void lockPortrait();
       onClose();
     };
-    if (recording || pending) {
-      Alert.alert(recording ? 'Stop and discard this recording?' : 'Discard this video?', undefined, [
+    if (recording || pending || snapsRef.current.length) {
+      const n = snapsRef.current.length;
+      Alert.alert(recording ? 'Stop and discard this recording?' : pending ? 'Discard this video?' : `Discard ${n} photo${n > 1 ? 's' : ''}?`, n && (recording || pending) ? `The ${n} photo${n > 1 ? 's' : ''} you captured will be discarded too.` : undefined, [
         { text: 'Keep', style: 'cancel' },
         { text: 'Discard', style: 'destructive', onPress: leave },
       ]);
@@ -297,7 +411,15 @@ export function WalkaroundRecorder({ open, onClose, onVideoReady, onUseSystemCam
     };
     void lockPortrait();
     onClose();
-    onVideoReady(v);
+    onDone({ video: v, capturedPhotos: snapsRef.current });
+  };
+  /** "Done · Use Photos": only photos were taken (no video) */
+  const usePhotos = () => {
+    if (!snapsRef.current.length) return;
+    tap();
+    void lockPortrait();
+    onClose();
+    onDone({ video: null, capturedPhotos: snapsRef.current });
   };
 
   const useSystemCamera = () => {
@@ -376,6 +498,7 @@ export function WalkaroundRecorder({ open, onClose, onVideoReady, onUseSystemCam
             setReady(false);
             setStage('camera');
           }}
+          snaps={snaps.length}
           onUse={useVideo}
         />
       ) : (
@@ -385,13 +508,17 @@ export function WalkaroundRecorder({ open, onClose, onVideoReady, onUseSystemCam
           <CameraView
             ref={camRef}
             style={StyleSheet.absoluteFill}
-            mode="video"
+            mode={camMode}
             facing={facing}
             enableTorch={torch && facing === 'back'}
             videoQuality="1080p"
             mute={!micOn}
             responsiveOrientationWhenOrientationLocked
-            onCameraReady={() => setReady(true)}
+            onCameraReady={() => {
+              setReady(true);
+              readyWaiter.current?.();
+              readyWaiter.current = null;
+            }}
             onMountError={(e) => setCamErr(e.message || 'The camera could not start.')}
             onRecordingProgress={(p) => {
               progressSeen.current = true;
@@ -423,11 +550,11 @@ export function WalkaroundRecorder({ open, onClose, onVideoReady, onUseSystemCam
           </View>
 
           {/* the 2-round progress ring (top right) */}
-          <View style={{ position: 'absolute', top: insets.top + 64, right: insets.right + 14 }}>
-            <ProgressRing value={ring} label={label} />
+          <View style={{ position: 'absolute', top: insets.top + 64, right: insets.right + 14, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Pressable onPress={() => setIntroOpen(true)} hitSlop={8} style={st.help} accessibilityRole="button" accessibilityLabel="How to film the walkaround">
               <CircleHelp size={20} color="#FFFFFF" />
             </Pressable>
+            <ProgressRing value={ring} label={label} />
           </View>
 
           {/* rotate warning: only if the screen did not turn */}
@@ -458,7 +585,7 @@ export function WalkaroundRecorder({ open, onClose, onVideoReady, onUseSystemCam
 
           {/* "Film in 2 rounds" (web intro card, shown before the first recording) */}
           {introOpen && !recording ? (
-            <View style={[st.introWrap, { top: insets.top + 64, bottom: insets.bottom + 112 }]} pointerEvents="box-none">
+            <View style={[st.introWrap, { top: insets.top + 64, bottom: insets.bottom + 72, paddingLeft: insets.left + 16, paddingRight: insets.right + 124 }]} pointerEvents="box-none">
               <View style={[st.intro, !portraitScreen && { maxWidth: 640 }]}>
                 <Text style={st.introTitle}>Film in 2 rounds</Text>
                 <View style={!portraitScreen ? { flexDirection: 'row', gap: 14 } : { gap: 8 }}>
@@ -488,8 +615,16 @@ export function WalkaroundRecorder({ open, onClose, onVideoReady, onUseSystemCam
             </View>
           ) : null}
 
-          {/* bottom: flash · record / stop · flip */}
-          <View style={[st.bottom, { paddingBottom: insets.bottom + 14, paddingLeft: insets.left + 24, paddingRight: insets.right + 24 }]} pointerEvents="box-none">
+          {/* shutter flash for Capture Photo */}
+          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#FFFFFF', opacity: flash }]} />
+          {snapToast ? (
+            <View pointerEvents="none" style={[st.snapToast, { top: insets.top + 122 }]}>
+              <Text style={st.snapToastText}>{snapToast}</Text>
+            </View>
+          ) : null}
+
+          {/* bottom left: light · switch camera · Done (photos only) */}
+          <View style={[st.leftBar, { bottom: insets.bottom + 14, left: insets.left + 18 }]} pointerEvents="box-none">
             <Pressable
               onPress={() => {
                 tap();
@@ -502,20 +637,6 @@ export function WalkaroundRecorder({ open, onClose, onVideoReady, onUseSystemCam
             >
               {torch ? <Zap size={22} color="#0F172A" /> : <ZapOff size={22} color="#FFFFFF" />}
             </Pressable>
-
-            <View style={{ alignItems: 'center', gap: 6 }}>
-              <Pressable
-                onPress={recording ? stopRecording : () => void startRecording()}
-                disabled={!ready}
-                style={[st.shutter, !ready && { opacity: 0.5 }]}
-                accessibilityRole="button"
-                accessibilityLabel={recording ? 'Stop recording' : 'Start recording'}
-              >
-                {recording ? <View style={st.stopSquare} /> : <View style={st.recDot} />}
-              </Pressable>
-              <Text style={st.shutterLabel}>{!ready ? 'Opening the camera…' : recording ? `Stop · ${fmtSec(elapsed)} / ${fmtSec(MAX_SECONDS)}` : '● Start Recording'}</Text>
-            </View>
-
             <Pressable
               onPress={() => {
                 tap();
@@ -523,13 +644,60 @@ export function WalkaroundRecorder({ open, onClose, onVideoReady, onUseSystemCam
                 setTorch(false);
                 setFacing((f) => (f === 'back' ? 'front' : 'back'));
               }}
-              disabled={recording}
-              style={[st.round, recording && { opacity: 0.35 }]}
+              disabled={recording || capturing}
+              style={[st.round, (recording || capturing) && { opacity: 0.35 }]}
               accessibilityRole="button"
               accessibilityLabel="Switch camera"
             >
               <SwitchCamera size={22} color="#FFFFFF" />
             </Pressable>
+            {snaps.length && !recording ? (
+              <Pressable onPress={usePhotos} style={({ pressed }) => [st.doneBtn, pressed && { opacity: 0.85 }]} accessibilityRole="button">
+                <Check size={18} color="#FFFFFF" />
+                <Text style={st.doneText}>Done · Use Photos ({snaps.length})</Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {/* right rail, under the right thumb in landscape: Record / Stop, then Capture Photo */}
+          <View style={[st.rail, { bottom: insets.bottom + 10, right: insets.right + 4 }]} pointerEvents="box-none">
+            <Pressable
+              onPress={recording ? stopRecording : () => void startRecording()}
+              disabled={!ready || capturing}
+              style={[st.shutter, (!ready || capturing) && !recording && { opacity: 0.5 }]}
+              accessibilityRole="button"
+              accessibilityLabel={recording ? 'Stop recording' : 'Start recording'}
+            >
+              {recording ? <View style={st.stopSquare} /> : <View style={st.recDot} />}
+            </Pressable>
+            <Text style={st.railLabel} numberOfLines={1}>
+              {!ready && !capturing ? 'Opening…' : recording ? `Stop · ${fmtSec(elapsed)}` : 'Record'}
+            </Text>
+
+            <View style={st.snapRow}>
+              {snaps.length ? (
+                <View style={st.lastSnap}>
+                  <Image source={{ uri: snaps[snaps.length - 1].uri }} style={{ width: '100%', height: '100%' }} />
+                </View>
+              ) : null}
+              <Pressable
+                onPress={() => void capturePhoto()}
+                disabled={!ready || capturing}
+                style={({ pressed }) => [st.snapBtn, (!ready || capturing) && { opacity: 0.6 }, pressed && { transform: [{ scale: 0.94 }] }]}
+                accessibilityRole="button"
+                accessibilityLabel={recording ? 'Capture photo (the video keeps recording)' : 'Capture photo'}
+              >
+                {capturing ? <ActivityIndicator color="#0F172A" /> : <Camera size={26} color="#0F172A" />}
+                {snaps.length ? (
+                  <View style={st.snapBadge}>
+                    <Text style={st.snapBadgeText}>{snaps.length}</Text>
+                  </View>
+                ) : null}
+              </Pressable>
+            </View>
+            <Text style={st.railLabel} numberOfLines={1}>
+              {snaps.length ? `Photos (${snaps.length})` : 'Capture Photo'}
+            </Text>
           </View>
         </View>
       )}
@@ -539,6 +707,18 @@ export function WalkaroundRecorder({ open, onClose, onVideoReady, onUseSystemCam
 
 const st = StyleSheet.create({
   black: { flex: 1, backgroundColor: '#000000' },
+  rail: { position: 'absolute', width: 112, alignItems: 'center', gap: 4 },
+  railLabel: { color: '#FFFFFF', fontSize: 12, fontWeight: '700', textShadowColor: 'rgba(0,0,0,0.6)', textShadowRadius: 3, marginBottom: 6 },
+  snapRow: { flexDirection: 'row', alignItems: 'center' },
+  snapBtn: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#FFFFFF', borderWidth: 3, borderColor: 'rgba(255,255,255,0.55)', alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOpacity: 0.35, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 4 },
+  snapBadge: { position: 'absolute', top: -4, right: -4, minWidth: 22, height: 22, borderRadius: 11, paddingHorizontal: 5, backgroundColor: '#2563EB', borderWidth: 2, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  snapBadgeText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
+  lastSnap: { position: 'absolute', right: 70, width: 40, height: 40, borderRadius: 8, overflow: 'hidden', borderWidth: 2, borderColor: '#FFFFFF', backgroundColor: '#1E293B' },
+  snapToast: { position: 'absolute', alignSelf: 'center', backgroundColor: 'rgba(15,23,42,0.85)', borderRadius: 999, paddingHorizontal: 14, paddingVertical: 8 },
+  snapToastText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  leftBar: { position: 'absolute', flexDirection: 'row', alignItems: 'center', gap: 12 },
+  doneBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 48, paddingHorizontal: 16, borderRadius: 24, backgroundColor: '#16A34A' },
+  doneText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
   // guide
   guideBg: { flex: 1, backgroundColor: 'rgba(15,23,42,0.96)', paddingHorizontal: 14, justifyContent: 'center' },
   guideCard: { backgroundColor: '#FFFFFF', borderRadius: 18, padding: 18, maxHeight: '100%', gap: 12 },
@@ -584,7 +764,7 @@ const st = StyleSheet.create({
   ringLabel: { backgroundColor: 'rgba(15,23,42,0.6)', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4, maxWidth: 210 },
   ringLabelText: { color: '#E2E8F0', fontSize: 11.5, fontWeight: '600' },
   ringPct: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
-  help: { alignSelf: 'flex-end', marginTop: 8, width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(15,23,42,0.6)', alignItems: 'center', justifyContent: 'center' },
+  help: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(15,23,42,0.6)', alignItems: 'center', justifyContent: 'center' },
   rotate: { position: 'absolute', left: 16, right: 16, top: '42%', alignItems: 'center' },
   rotateText: {
     backgroundColor: 'rgba(245,158,11,0.95)',
@@ -597,7 +777,7 @@ const st = StyleSheet.create({
     overflow: 'hidden',
     textAlign: 'center',
   },
-  errBox: { position: 'absolute', left: 16, bottom: 120, maxWidth: 420, backgroundColor: 'rgba(254,226,226,0.96)', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 12, padding: 12 },
+  errBox: { position: 'absolute', left: 16, bottom: 80, maxWidth: 420, backgroundColor: 'rgba(254,226,226,0.96)', borderWidth: 1, borderColor: '#FCA5A5', borderRadius: 12, padding: 12 },
   errText: { color: '#7F1D1D', fontSize: 13, fontWeight: '600', lineHeight: 18 },
   introWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
   intro: { width: '100%', maxWidth: 460, backgroundColor: 'rgba(15,23,42,0.92)', borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12, gap: 8 },
@@ -608,12 +788,10 @@ const st = StyleSheet.create({
   introText: { flex: 1, color: '#E2E8F0', fontSize: 12.5, lineHeight: 18 },
   gotIt: { marginTop: 4, backgroundColor: '#F8FAFC', borderRadius: 10, alignItems: 'center', paddingVertical: 9 },
   gotItText: { color: '#0F172A', fontSize: 14, fontWeight: '800' },
-  bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', paddingTop: 16, backgroundColor: 'rgba(2,6,23,0.35)' },
-  round: { width: 48, height: 48, borderRadius: 24, backgroundColor: 'rgba(15,23,42,0.65)', alignItems: 'center', justifyContent: 'center', marginBottom: 22 },
-  shutter: { width: 74, height: 74, borderRadius: 37, borderWidth: 5, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
-  recDot: { width: 54, height: 54, borderRadius: 27, backgroundColor: '#DC2626' },
+  round: { width: 48, height: 48, borderRadius: 24, backgroundColor: 'rgba(15,23,42,0.65)', alignItems: 'center', justifyContent: 'center' },
+  shutter: { width: 68, height: 68, borderRadius: 34, borderWidth: 5, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  recDot: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#DC2626' },
   stopSquare: { width: 28, height: 28, borderRadius: 6, backgroundColor: '#DC2626' },
-  shutterLabel: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   // preview
   previewBar: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingTop: 14, gap: 10, alignItems: 'center', backgroundColor: 'rgba(2,6,23,0.55)' },
   short: { color: '#FDE68A', fontSize: 13, fontWeight: '600', textAlign: 'center' },

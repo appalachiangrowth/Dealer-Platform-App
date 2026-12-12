@@ -334,14 +334,26 @@ function authHeaders(): Record<string, string> {
  * (status "done" with the stored result when this exact video was processed before, on any portal); rejects with a
  * WalkError (code "NO_FFMPEG" or status 404 = the server can't do it: use the phone method).
  */
-export function walkaroundUpload(video: { uri: string; name?: string | null; mimeType?: string | null }, onProgress: (pct: number) => void): Promise<WalkStatus> {
+/** a shutter photo sent with the video: its file and its time in the video (seconds) */
+export type WalkSnap = { uri: string; t: number };
+/** the server reads up to 20 shutter photos with a video (backend ai.controller walkaround: maxCount 20) */
+export const MAX_WALK_SNAPS = 20;
+
+/**
+ * POST /dealer/ai/walkaround (multipart): `video` + up to 20 `snaps` shutter photos and `snapTimes` JSON — like the web
+ * portal's walkaroundUpload(file, snaps). The server judges the snaps with the video frames (a bonus for them) when it
+ * picks the listing photos.
+ */
+export function walkaroundUpload(video: { uri: string; name?: string | null; mimeType?: string | null }, onProgress: (pct: number) => void, snaps: WalkSnap[] = []): Promise<WalkStatus> {
   return new Promise((resolve, reject) => {
     const ext = (video.uri.split(/[?#]/)[0].match(/\.([a-zA-Z0-9]{2,5})$/) || [])[1]?.toLowerCase() || 'mp4';
     const type = video.mimeType || (ext === 'mov' ? 'video/quicktime' : 'video/mp4');
     const fd = new FormData();
     // React Native file part: { uri, name, type }
     fd.append('video', { uri: video.uri, name: video.name || `walkaround.${ext}`, type } as unknown as Blob);
-    fd.append('snapTimes', '[]');
+    const sent = snaps.slice(0, MAX_WALK_SNAPS);
+    sent.forEach((x, i) => fd.append('snaps', { uri: x.uri, name: `snap${i + 1}.jpg`, type: 'image/jpeg' } as unknown as Blob));
+    fd.append('snapTimes', JSON.stringify(sent.map((x) => Math.max(0, Math.round(x.t * 1000) / 1000))));
     const x = new XMLHttpRequest();
     x.open('POST', `${getApiUrl()}/dealer/ai/walkaround`);
     const h = authHeaders();

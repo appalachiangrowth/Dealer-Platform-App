@@ -13,6 +13,8 @@ import type { AiCommand, Vehicle, VehicleList, VehicleStatus } from '../../src/l
 import { looksLikeQuestion } from '../../src/lib/search';
 import { Badge, Button, Empty, ErrorView, Loading, Notice, StatusBadge, notify, tap } from '../../src/components/ui';
 import { useShell } from '../../src/components/DealerShell';
+import { VoiceInputButton } from '../../src/components/Voice';
+import type { AiStatus } from '../../src/lib/ai';
 
 /**
  * Inventory — the web portal's /dealer/inventory on a phone (dealer-portal/app/dealer/inventory/page.tsx):
@@ -192,6 +194,8 @@ export default function Inventory() {
     },
   });
   const runAsk = ask.mutate;
+  // GET /dealer/ai/status → voice: the server can turn speech into text
+  const aiStatus = useQuery({ queryKey: ['ai-status'], queryFn: () => api<AiStatus>('/dealer/ai/status'), staleTime: 5 * 60_000, retry: false });
   const resetAsk = ask.reset;
 
   // every vehicle (newest 500), to show the AI's matches as normal rows
@@ -380,6 +384,18 @@ export default function Inventory() {
           autoCorrect={false}
           returnKeyType="search"
           editable={!aiBusy}
+        />
+        <VoiceInputButton
+          compact
+          available={!!aiStatus.data?.voice}
+          title="Ask AI by voice"
+          hint="Ask about your inventory — e.g. “2021 Honda Civic” or “trucks listed over 60 days.”"
+          onText={(t) => {
+            setText(t);
+            setMode('ai');
+            setAi(null);
+            runAsk(t);
+          }}
         />
         {text ? (
           <Pressable hitSlop={10} onPress={clear} accessibilityLabel="Clear search">

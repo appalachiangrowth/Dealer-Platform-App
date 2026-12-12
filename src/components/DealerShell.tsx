@@ -190,7 +190,7 @@ function Sidebar({ onClose, onAddVehicle }: { onClose: () => void; onAddVehicle:
         sub: [
           { path: '/design', label: 'Design & Colors' },
           { path: '/design/pages', label: 'Add Pages' },
-          { path: '/design/custom', label: 'Add Custom Design / Theme' },
+          { path: '/design/custom', label: 'Build Your Own Theme' },
         ],
       },
       {

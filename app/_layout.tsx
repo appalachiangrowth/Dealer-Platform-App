@@ -71,7 +71,7 @@ export default function RootLayout() {
               <Stack.Screen name="vehicle/new" options={{ title: 'Add Manually' }} />
               <Stack.Screen name="design" options={{ title: 'Themes & Designs' }} />
               <Stack.Screen name="design/pages" options={{ title: 'Add Pages' }} />
-              <Stack.Screen name="design/custom" options={{ title: 'Custom Design / Theme' }} />
+              <Stack.Screen name="design/custom" options={{ title: 'Build Your Own Theme' }} />
               <Stack.Screen name="vehicle/[id]" options={{ title: 'Vehicle' }} />
               <Stack.Screen name="vehicle/edit/[id]" options={{ title: 'Edit Vehicle' }} />
               <Stack.Screen name="lead/[id]" options={{ title: 'Inquiry' }} />

@@ -10,6 +10,8 @@ import type { CgMonitor, Dashboard, FbQuickConfig } from '../../src/lib/types';
 import { ago, money, vehicleName } from '../../src/lib/format';
 import { Button, Notice, Screen, tap } from '../../src/components/ui';
 import { siteUrlOf, useGo, useShell } from '../../src/components/DealerShell';
+import { VoiceInputButton } from '../../src/components/Voice';
+import type { AiStatus } from '../../src/lib/ai';
 
 /**
  * Home — the web portal's Overview (dealer-portal/app/dealer/page.tsx) on a phone: greeting, View website / Add vehicle,
@@ -88,8 +90,10 @@ export default function Home() {
   const features = me?.tenant?.features || {};
 
   // AI search: the question is answered on the Inventory page
-  const goAsk = () => {
-    const t = ask.trim();
+  // GET /dealer/ai/status → voice: the server can turn speech into text
+  const aiStatus = useQuery({ queryKey: ['ai-status'], queryFn: () => api<AiStatus>('/dealer/ai/status'), staleTime: 5 * 60_000, retry: false, enabled: canInv });
+  const goAsk = (spoken?: string) => {
+    const t = (spoken ?? ask).trim();
     if (!t) return;
     setAsk('');
     router.navigate({ pathname: '/(tabs)/inventory', params: { ask: t } });
@@ -183,14 +187,21 @@ export default function Home() {
           <TextInput
             value={ask}
             onChangeText={setAsk}
-            onSubmitEditing={goAsk}
+            onSubmitEditing={() => goAsk()}
             placeholder="Ask AI: red SUV under $25,000…"
             placeholderTextColor={C.faint}
             style={st.askInput}
             returnKeyType="search"
             autoCorrect={false}
           />
-          <Pressable onPress={goAsk} disabled={!ask.trim()} style={[st.askBtn, !ask.trim() && { opacity: 0.4 }]} accessibilityLabel="Ask AI">
+          <VoiceInputButton
+            compact
+            available={!!aiStatus.data?.voice}
+            title="Ask AI by voice"
+            hint="Ask about your inventory — e.g. “red SUV under twenty-five thousand with low miles.”"
+            onText={(t) => goAsk(t)}
+          />
+          <Pressable onPress={() => goAsk()} disabled={!ask.trim()} style={[st.askBtn, !ask.trim() && { opacity: 0.4 }]} accessibilityLabel="Ask AI">
             <Text style={st.askBtnText}>Ask</Text>
           </Pressable>
         </View>
@@ -368,7 +379,7 @@ const st = StyleSheet.create({
   lead: { fontSize: 15, color: '#526077', marginTop: 4 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 14, marginBottom: 16 },
   ask: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: C.line, borderRadius: 10, paddingLeft: 12, paddingRight: 6, height: 48, marginBottom: 16, ...SHADOW },
-  askInput: { flex: 1, fontSize: 15, color: C.ink, paddingVertical: 0 },
+  askInput: { flex: 1, minWidth: 0, fontSize: 15, color: C.ink, paddingVertical: 0 },
   askBtn: { backgroundColor: '#6D28D9', borderRadius: R.sm, paddingHorizontal: 14, height: 36, alignItems: 'center', justifyContent: 'center' },
   askBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
   card: { backgroundColor: C.card, borderRadius: 14, borderWidth: 1, borderColor: C.line, padding: 16, marginBottom: 16, ...SHADOW },

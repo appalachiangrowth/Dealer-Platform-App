@@ -13,7 +13,7 @@
       "buildNumber": "1",
       "infoPlist": {
         "NSCameraUsageDescription": "Take vehicle photos, record walkaround videos, and scan a buyer’s driver’s license.",
-        "NSMicrophoneUsageDescription": "Record sound with your walkaround videos so AI can hear what you say about the vehicle.",
+        "NSMicrophoneUsageDescription": "Record your voice for walkaround videos, voice notes, and speaking instead of typing, so AI can hear what you say about your vehicles and website.",
         "NSPhotoLibraryUsageDescription": "Choose vehicle photos, walkaround videos, and your dealership logo.",
         "ITSAppUsesNonExemptEncryption": false,
         "NSAppTransportSecurity": {
@@ -67,7 +67,7 @@
         "expo-image-picker",
         {
           "cameraPermission": "Take vehicle photos, record walkaround videos, and scan a buyer’s driver’s license.",
-          "microphonePermission": "Record sound with your walkaround videos so AI can hear what you say about the vehicle.",
+          "microphonePermission": "Record your voice for walkaround videos, voice notes, and speaking instead of typing, so AI can hear what you say about your vehicles and website.",
           "photosPermission": "Choose vehicle photos, walkaround videos, and your dealership logo."
         }
       ],
@@ -75,7 +75,7 @@
         "expo-camera",
         {
           "cameraPermission": "Record walkaround videos of your vehicles in the app, take vehicle photos, and scan a buyer’s driver’s license.",
-          "microphonePermission": "Record sound with your walkaround videos so AI can hear what you say about the vehicle.",
+          "microphonePermission": "Record your voice for walkaround videos, voice notes, and speaking instead of typing, so AI can hear what you say about your vehicles and website.",
           "recordAudioAndroid": true,
           "barcodeScannerEnabled": false
         }
@@ -87,6 +87,15 @@
         }
       ],
       "expo-video",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Record your voice for walkaround videos, voice notes, and speaking instead of typing, so AI can hear what you say about your vehicles and website.",
+          "recordAudioAndroid": true,
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
+        }
+      ],
       "expo-status-bar"
     ],
     "extra": {

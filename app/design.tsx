@@ -14,7 +14,7 @@ import { DesignSubNav } from '../src/screens/DesignRequests';
  *   PUT  /dealer/design/colors     { colors: { [slot.key]: '#RRGGBB' } } → the same answer as GET
  * Designs that are not unlocked for the dealership are shown as locked, without prices or payment requests (App Store /
  * Play Store rules: nothing is bought in the app); the platform team unlocks them.
- * Sub-pages: Add Pages (/design/pages) and Add Custom Design / Theme (/design/custom), like the web.
+ * Sub-pages: Add Pages (/design/pages) and Build Your Own Theme (/design/custom), like the web.
  * The color boxes are the active design's own "color slots" — each design defines its own list.
  */
 type Slot = { key: string; label: string; default: string; hint: string };
@@ -125,9 +125,9 @@ export default function Design() {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={90}>
       <Screen refreshing={q.isRefetching} onRefresh={() => void q.refetch()}>
         <DesignSubNav />
-        <Text style={st.eyebrow}>Themes & Designs</Text>
+        <Text style={st.eyebrow}>Set up your website · Step 2 of 3</Text>
         <Text style={st.h1}>Design & colors</Text>
-        <Text style={[st.small, { marginBottom: 16, fontSize: 14, lineHeight: 20 }]}>Choose your website design and brand colors. Changes go live on your website straight away.</Text>
+        <Text style={[st.small, { marginBottom: 16, fontSize: 14, lineHeight: 20 }]}>Choose how your website looks. Your text, vehicles, and business details carry over to any design.</Text>
         {/* live preview */}
         <View style={st.preview}>
           <View style={[st.pvHead, { backgroundColor: head }]}>

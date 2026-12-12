@@ -1,36 +1,40 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { usePathname, useRouter } from 'expo-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import * as ImagePicker from 'expo-image-picker';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  Brush, Check, CheckCircle2, Clock, FilePlus2, LayoutTemplate, Mail, MessageCircle, Monitor, Moon, Palette, PanelTop, Phone, Plus, Send, Sparkles, Sun, X,
+  CheckCircle2, Clock, FilePlus2, ImagePlus, Mail, MessageCircle, Palette, Phone, Plus, Send, Sparkles, X,
 } from 'lucide-react-native';
 import { api, ApiError } from '../lib/api';
 import { C, R, SHADOW } from '../lib/theme';
-import { Button, ErrorView, Field, Input, Loading, Notice, Screen, Select, notify, tap } from '../components/ui';
+import { Button, ErrorView, Loading, Notice, Screen, notify, tap } from '../components/ui';
+import { VoiceNote, type VoiceClip } from '../components/Voice';
 
 /**
- * Themes & Designs › "Add Pages" and "Add Custom Design / Theme" — the web portal's DesignRequests
- * (dealer-portal/components/DesignRequests.tsx, /dealer/design/pages and /dealer/design/custom), same API:
- *   GET  /dealer/design-requests → { items, support, contact }
- *   POST /dealer/design-requests { requestCategory: ADD_PAGE | CUSTOM_THEME, … }
- * A dealer asks the platform team for a new page, or a custom theme / section / colors & fonts / header & footer;
- * the team builds it and the status and replies show under "My requests". (Pages are built and published by the
- * platform team — the page editor itself is in the Platform Admin, like on the web.)
+ * Themes & Designs › "Add Pages" and "Build Your Own Theme" — the web portal's DesignRequests
+ * (dealer-portal/components/DesignRequests.tsx: /dealer/design/pages and /dealer/design/custom), same API:
+ *   GET  /dealer/design-requests        → { items, support, contact }
+ *   POST /dealer/design-requests/upload  multipart "file" (an image, or the recorded voice note) → { url, kind }
+ *   POST /dealer/design-requests        { form: 'simple', requestCategory: ADD_PAGE | CUSTOM_THEME, colorText,
+ *                                          description, images[], voiceNoteUrl, contactEmail, contactPhone }
+ * The dealer tells the platform team what they need — color preference, a few words and / or a voice note, reference
+ * images — the team builds it, and the status and replies show under "My requests".
+ * (Website pages themselves are built and published by the platform team; dealers ask for them here, like on the web.)
  */
 type Category = 'ADD_PAGE' | 'CUSTOM_THEME';
 type Status = 'NEW' | 'IN_REVIEW' | 'IN_PROGRESS' | 'COMPLETED' | 'DECLINED';
-type Contact = 'PORTAL' | 'EMAIL' | 'PHONE';
 type DesignRequest = {
   id: string;
   requestCategory: Category;
   designAreas: string[];
   pageSlug: string;
-  layoutStyle: string;
-  requestedSections: string[];
   title: string;
-  targetPage: string;
   description: string;
+  colorText?: string;
+  images?: string[];
+  voiceNoteUrl?: string;
   status: Status;
   adminNotes: string;
   createdAt: string;
@@ -45,40 +49,26 @@ const STATUS: Record<Status, { label: string; bg: string; fg: string; step: numb
   COMPLETED: { label: 'Completed', bg: '#ECFDF5', fg: '#047857', step: 4 },
   DECLINED: { label: 'Declined', bg: '#FEF2F2', fg: '#B91C1C', step: 0 },
 };
-const LAYOUTS = [
-  { id: 'CLEAN_INFO', label: 'Clean informational', desc: 'Easy-to-read text and pictures' },
-  { id: 'LEAD_FOCUSED', label: 'Conversion / lead-focused', desc: 'Built around a form or call to action' },
-  { id: 'MEDIA_GALLERY', label: 'Media & gallery heavy', desc: 'Big photos, galleries and video' },
-  { id: 'MATCH_SITE', label: 'Match my existing site', desc: 'Same look as the rest of your website' },
-];
-const SECTIONS = ['Hero Banner', 'Image + Text Blocks', 'Interactive Form / Lead Capture', 'FAQ Accordion', 'Testimonials / Reviews', 'Pricing / Packages Cards', 'Video Embed', 'Location / Hours Map'];
-const PAGE_IDEAS = ['Service Department', 'Warranty & Protection', 'Customer Reviews', 'Meet Our Team', 'Custom Landing Page'];
-const AREAS: { id: string; label: string; desc: string; Icon: React.ComponentType<{ size?: number; color?: string }> }[] = [
-  { id: 'FULL_THEME', label: 'Full custom theme', desc: 'A bespoke website design made for your brand', Icon: Sparkles },
-  { id: 'NEW_SECTION', label: 'Add new section to an existing page', desc: 'A new block on Home, Inventory, About…', Icon: LayoutTemplate },
-  { id: 'COLORS_TYPOGRAPHY', label: 'Color scheme & typography', desc: 'Brand colors, light / dark look, fonts', Icon: Palette },
-  { id: 'HEADER_FOOTER', label: 'Header / navigation / footer redesign', desc: 'Logo area, menu, footer layout', Icon: PanelTop },
-  { id: 'WIDGET_BANNER', label: 'Custom interactive widget / banner', desc: 'Promo banner, trust badges, video showcase…', Icon: Brush },
-];
-const TARGET_PAGES = ['Home page', 'Inventory page', 'Vehicle detail page', 'About page', 'Contact page', 'Every page', 'Another page…'];
-const FONTS = ['Modern sans-serif', 'Classic serif', 'Bold / condensed', 'Friendly rounded', 'Match my logo'];
-const SWATCHES = ['#0F172A', '#1D4ED8', '#0EA5E9', '#0D9488', '#15803D', '#CA8A04', '#F59E0B', '#EA580C', '#DC2626', '#BE185D', '#7C3AED', '#475569'];
-const HEX6 = /^#[0-9a-f]{6}$/i;
+/** designAreas of older requests (the web shows them by these names) */
+const AREA_LABEL: Record<string, string> = {
+  FULL_THEME: 'Full custom theme',
+  NEW_SECTION: 'Add new section to an existing page',
+  COLORS_TYPOGRAPHY: 'Color scheme & typography',
+  HEADER_FOOTER: 'Header / navigation / footer redesign',
+  WIDGET_BANNER: 'Custom interactive widget / banner',
+};
+const COLOR_PRESETS = ['Black & Gold', 'Navy & White', 'Red & Black', 'Blue & Silver', 'Green & White', 'Match my logo'];
+const PICK_COLORS = ['#000000', '#FFFFFF', '#0F172A', '#1D4ED8', '#0EA5E9', '#0D9488', '#15803D', '#CA8A04', '#D4AF37', '#F59E0B', '#EA580C', '#DC2626', '#BE185D', '#7C3AED', '#64748B', '#C0C0C0'];
+const MAX_IMAGES = 10;
+const MAX_IMAGE_MB = 15;
 
 const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
-const slugify = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/&/g, ' and ')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 60);
 
-/* ───────────────── sub-menu: Theme & colors | Add Pages | Add Custom Design / Theme ───────────────── */
+/* ───────────────── sub-menu: Theme & colors | Add Pages | Build Your Own Theme ───────────────── */
 const TABS = [
   { path: '/design', label: 'Theme & colors', Icon: Palette },
   { path: '/design/pages', label: 'Add Pages', Icon: FilePlus2 },
-  { path: '/design/custom', label: 'Add Custom Design / Theme', Icon: Sparkles },
+  { path: '/design/custom', label: 'Build Your Own Theme', Icon: Sparkles },
 ];
 export function DesignSubNav() {
   const pathname = usePathname() || '';
@@ -110,401 +100,184 @@ export function DesignSubNav() {
   );
 }
 
-/* ───────────────── small pieces ───────────────── */
-function Label({ children, required, right }: { children: React.ReactNode; required?: boolean; right?: React.ReactNode }) {
-  return (
-    <View style={st.labelRow}>
-      <Text style={st.label}>
-        {children}
-        {required ? <Text style={{ color: '#DC2626' }}> *</Text> : null}
-      </Text>
-      {right}
-    </View>
-  );
+/** one file → /uploads/… (POST /dealer/design-requests/upload, field "file") */
+async function uploadOne(uri: string, name: string, type: string): Promise<string> {
+  const form = new FormData();
+  form.append('file', { uri, name, type } as unknown as Blob);
+  const r = await api<{ url: string }>('/dealer/design-requests/upload', { method: 'POST', form, timeout: 120_000 });
+  return r.url;
 }
 
-type ContactState = { pref: Contact; email: string; phone: string };
-function useContact(data: Data | undefined) {
-  const [contact, setContact] = useState<ContactState>({ pref: 'PORTAL', email: '', phone: '' });
-  useEffect(() => {
-    if (data?.contact) setContact((c) => ({ ...c, email: c.email || data.contact.email || '', phone: c.phone || data.contact.phone || '' }));
-  }, [data?.contact]);
-  return [contact, setContact] as const;
-}
-function ContactFields({ contact, setContact }: { contact: ContactState; setContact: (c: ContactState) => void }) {
-  return (
-    <View>
-      <Label>Preferred contact method</Label>
-      <View style={st.segRow}>
-        {(
-          [
-            ['PORTAL', 'In the app', MessageCircle],
-            ['EMAIL', 'Email', Mail],
-            ['PHONE', 'Phone call', Phone],
-          ] as const
-        ).map(([v, label, Icon]) => {
-          const on = contact.pref === v;
-          return (
-            <Pressable
-              key={v}
-              onPress={() => {
-                tap();
-                setContact({ ...contact, pref: v });
-              }}
-              style={[st.segItem, on && st.segItemOn]}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: on }}
-            >
-              <Icon size={14} color={on ? C.primary : '#475569'} />
-              <Text style={[st.segItemText, on && { color: C.primary }]}>{label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      <View style={{ marginTop: 12 }}>
-        <Field label={contact.pref === 'EMAIL' ? 'Email *' : 'Email'}>
-          <Input value={contact.email} onChangeText={(t) => setContact({ ...contact, email: t })} maxLength={160} keyboardType="email-address" autoCapitalize="none" autoCorrect={false} placeholder="you@dealership.com" />
-        </Field>
-        <Field label={contact.pref === 'PHONE' ? 'Phone *' : 'Phone'}>
-          <Input value={contact.phone} onChangeText={(t) => setContact({ ...contact, phone: t })} maxLength={40} keyboardType="phone-pad" placeholder="+1 555 123 4567" />
-        </Field>
-      </View>
-    </View>
-  );
-}
+/* ───────────────── the simple form (Add Pages and Build Your Own Theme) ───────────────── */
+type Picked = { uri: string; name: string; type: string };
 
-function CheckBox({ on }: { on: boolean }) {
-  return <View style={[st.check, on && st.checkOn]}>{on ? <Check size={12} color="#FFFFFF" strokeWidth={3} /> : null}</View>;
-}
+function SimpleForm({ mode, data, onSent }: { mode: 'pages' | 'custom'; data: Data | undefined; onSent: () => void }) {
+  const page = mode === 'pages';
+  const insets = useSafeAreaInsets();
+  const [colors, setColors] = useState('');
+  const [text, setText] = useState('');
+  const [voice, setVoice] = useState<VoiceClip | null>(null);
+  const [images, setImages] = useState<Picked[]>([]);
+  const [sending, setSending] = useState('');
+  const [error, setError] = useState('');
+  const [pickOpen, setPickOpen] = useState(false);
+  const busy = !!sending;
 
-/* ───────────────── Add Pages ───────────────── */
-const EMPTY_PAGE = { title: '', slug: '', slugEdited: false, layoutStyle: 'MATCH_SITE', sections: ['Hero Banner'] as string[], custom: '', contentNotes: '', referenceUrl: '' };
+  const addPreset = (p: string) => setColors((c) => (c.trim() ? (c.includes(p) ? c : `${c.trim()}, ${p}`) : p));
 
-function PageForm({ data, onSent }: { data: Data | undefined; onSent: () => void }) {
-  const [f, setF] = useState(EMPTY_PAGE);
-  const [contact, setContact] = useContact(data);
-  const [err, setErr] = useState('');
-  const setTitle = (title: string) => setF((x) => ({ ...x, title, slug: x.slugEdited ? x.slug : slugify(title) }));
-  const toggle = (sec: string) => setF((x) => ({ ...x, sections: x.sections.includes(sec) ? x.sections.filter((y) => y !== sec) : [...x.sections, sec] }));
-  const addCustom = () => {
-    const v = f.custom.trim().slice(0, 60);
-    if (!v) return;
-    setF((x) => ({ ...x, custom: '', sections: x.sections.some((y) => y.toLowerCase() === v.toLowerCase()) ? x.sections : [...x.sections, v] }));
+  const addImages = async () => {
+    setError('');
+    const room = MAX_IMAGES - images.length;
+    if (room <= 0) return;
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsMultipleSelection: true, selectionLimit: room, quality: 0.85 });
+    if (r.canceled || !r.assets?.length) return;
+    const ok = r.assets.filter((a) => !a.fileSize || a.fileSize <= MAX_IMAGE_MB * 1024 * 1024);
+    if (ok.length < r.assets.length) setError(`Some files were skipped — images only, up to ${MAX_IMAGE_MB} MB each.`);
+    if (ok.length > room) setError(`You can add up to ${MAX_IMAGES} images.`);
+    setImages((cur) => [
+      ...cur,
+      ...ok.slice(0, room).map((a, i) => ({ uri: a.uri, name: a.fileName || `image-${cur.length + i + 1}.jpg`, type: a.mimeType || 'image/jpeg' })),
+    ]);
   };
-  const customs = f.sections.filter((x) => !SECTIONS.includes(x));
 
-  const send = useMutation({
-    mutationFn: () =>
-      api('/dealer/design-requests', {
+  const submit = async () => {
+    setError('');
+    if (text.trim().length < 3 && !voice) {
+      setError('Tell us what you need in a few words, or record a voice note.');
+      return;
+    }
+    try {
+      const urls: string[] = [];
+      for (let i = 0; i < images.length; i++) {
+        setSending(`Uploading image ${i + 1} of ${images.length}…`);
+        urls.push(await uploadOne(images[i].uri, images[i].name, images[i].type));
+      }
+      let voiceNoteUrl = '';
+      if (voice) {
+        setSending('Uploading voice note…');
+        voiceNoteUrl = await uploadOne(voice.uri, 'voice-note.wav', 'audio/wav');
+      }
+      setSending('Sending…');
+      await api('/dealer/design-requests', {
         method: 'POST',
         body: {
-          requestCategory: 'ADD_PAGE',
-          title: f.title,
-          pageSlug: f.slug,
-          layoutStyle: f.layoutStyle,
-          requestedSections: f.sections,
-          contentNotes: f.contentNotes,
-          referenceUrl: f.referenceUrl,
-          contactPreference: contact.pref,
-          contactEmail: contact.email,
-          contactPhone: contact.phone,
+          form: 'simple',
+          requestCategory: page ? 'ADD_PAGE' : 'CUSTOM_THEME',
+          colorText: colors,
+          description: text,
+          images: urls,
+          voiceNoteUrl,
+          // the team can reach the dealer the usual way
+          contactEmail: data?.contact.email || '',
+          contactPhone: data?.contact.phone || '',
         },
-      }),
-    onSuccess: () => {
+      });
+      setColors('');
+      setText('');
+      setVoice(null);
+      setImages([]);
       notify(true);
-      setF(EMPTY_PAGE);
+      Alert.alert('Request sent', 'Request sent — our team will get back to you.');
       onSent();
-      Alert.alert('Page request sent', 'The platform team will review it and reply here under My requests.');
-    },
-    onError: (e) => {
+    } catch (e) {
       notify(false);
-      setErr((e as Error).message);
-    },
-  });
-  const submit = () => {
-    setErr('');
-    if (f.title.trim().length < 3) return setErr('Enter the page title, e.g. "Service Department".');
-    if (!f.sections.length) return setErr('Check at least one section the page should have.');
-    if (f.contentNotes.trim().length < 10) return setErr('Tell us what the page should say in "Page content & copy notes".');
-    if (contact.pref === 'EMAIL' && !contact.email.trim()) return setErr('Enter your email, or choose another contact method.');
-    if (contact.pref === 'PHONE' && !contact.phone.trim()) return setErr('Enter your phone number, or choose another contact method.');
-    send.mutate();
+      setError((e as Error).message || 'Something went wrong. Please try again.');
+    } finally {
+      setSending('');
+    }
   };
 
   return (
-    <View style={[st.form, { borderTopColor: '#3B82F6' }]}>
-      <Label required>Page title</Label>
-      <Input value={f.title} onChangeText={setTitle} maxLength={120} placeholder="e.g. Service Department" />
-      <View style={st.ideas}>
-        {PAGE_IDEAS.map((x) => (
-          <Pressable key={x} onPress={() => setTitle(x)} style={st.idea}>
-            <Text style={st.ideaText}>{x}</Text>
+    <View style={st.form}>
+      {/* 1. colors */}
+      <View style={st.labelRow}>
+        <Palette size={16} color={C.muted} />
+        <Text style={st.label}>Color preference</Text>
+      </View>
+      <TextInput value={colors} onChangeText={setColors} maxLength={200} editable={!busy} style={st.input} accessibilityLabel="Color preference" />
+      <View style={st.chips}>
+        {COLOR_PRESETS.map((p) => (
+          <Pressable key={p} onPress={() => addPreset(p)} disabled={busy} style={st.chip}>
+            <Text style={st.chipText}>{p}</Text>
           </Pressable>
         ))}
+        <Pressable onPress={() => setPickOpen(true)} disabled={busy} style={[st.chip, st.chipDashed]} accessibilityLabel="Pick a color">
+          <View style={st.rainbow} />
+          <Text style={[st.chipText, { color: '#475569' }]}>Pick a color</Text>
+        </Pressable>
       </View>
 
-      <View style={{ marginTop: 16 }}>
-        <Label>Page address (slug idea)</Label>
-        <View style={st.slugBox}>
-          <Text style={st.slugPre}>/</Text>
-          <TextInput
-            value={f.slug}
-            onChangeText={(t) => setF({ ...f, slug: slugify(t) || t.toLowerCase().slice(0, 60), slugEdited: true })}
-            maxLength={60}
-            placeholder="service-department"
-            placeholderTextColor={C.faint}
-            autoCapitalize="none"
-            autoCorrect={false}
-            style={st.slugInput}
-          />
-        </View>
-        <Text style={st.hint}>Where the page will live on your website.</Text>
+      {/* 2. description + voice note */}
+      <View style={[st.labelRow, { marginTop: 22 }]}>
+        <MessageCircle size={16} color={C.muted} />
+        <Text style={st.label}>{page ? 'What do you want added?' : 'What do you want built?'}</Text>
+      </View>
+      <TextInput value={text} onChangeText={setText} maxLength={5000} editable={!busy} multiline style={[st.input, st.area]} accessibilityLabel={page ? 'What do you want added?' : 'What do you want built?'} />
+      <View style={{ marginTop: 8 }}>
+        <VoiceNote value={voice} onChange={setVoice} disabled={busy} />
       </View>
 
-      <View style={{ marginTop: 18 }}>
-        <Label required>Page style / layout</Label>
-        <View style={{ gap: 8 }}>
-          {LAYOUTS.map((l) => {
-            const on = f.layoutStyle === l.id;
-            return (
-              <Pressable key={l.id} onPress={() => setF({ ...f, layoutStyle: l.id })} style={[st.choice, on && st.choiceOn]} accessibilityRole="radio" accessibilityState={{ checked: on }}>
-                <Text style={st.choiceTitle}>{l.label}</Text>
-                <Text style={st.choiceText}>{l.desc}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+      {/* 3. images */}
+      <View style={[st.labelRow, { marginTop: 22 }]}>
+        <ImagePlus size={16} color={C.muted} />
+        <Text style={st.label}>Upload reference or custom images</Text>
       </View>
-
-      <View style={{ marginTop: 18 }}>
-        <Label required right={<Text style={st.hint}>{f.sections.length} selected</Text>}>
-          Sections needed inside this page
-        </Label>
-        <View style={{ gap: 8 }}>
-          {SECTIONS.map((x) => {
-            const on = f.sections.includes(x);
-            return (
-              <Pressable key={x} onPress={() => toggle(x)} style={[st.checkRow, on && st.checkRowOn]} accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
-                <CheckBox on={on} />
-                <Text style={st.checkText}>{x}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        {customs.length ? (
-          <View style={[st.ideas, { marginTop: 10 }]}>
-            {customs.map((x) => (
-              <Pressable key={x} onPress={() => toggle(x)} style={st.customTag} accessibilityLabel={`Remove ${x}`}>
-                <Text style={st.customTagText}>{x}</Text>
-                <X size={12} color="#FFFFFF" />
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
-          <Input value={f.custom} onChangeText={(t) => setF({ ...f, custom: t })} onSubmitEditing={addCustom} maxLength={60} placeholder="Another section, e.g. Financing calculator" style={{ flex: 1 }} returnKeyType="done" />
-          <Button title="Add" variant="secondary" icon={<Plus size={16} color={C.text} />} onPress={addCustom} disabled={!f.custom.trim()} />
-        </View>
-      </View>
-
-      <View style={{ marginTop: 18 }}>
-        <Field label="Page content & copy notes *" hint="Headlines, text, services, prices, opening hours — anything that should be on the page.">
-          <Input
-            multiline
-            value={f.contentNotes}
-            onChangeText={(t) => setF({ ...f, contentNotes: t })}
-            maxLength={5000}
-            placeholder="e.g. Headline: Expert service for every make. List: oil change $39, brakes from $129…"
-            style={{ minHeight: 130 }}
-          />
-        </Field>
-        <Field label="Reference URL (optional)" hint="A page you like the look of.">
-          <Input value={f.referenceUrl} onChangeText={(t) => setF({ ...f, referenceUrl: t })} maxLength={500} keyboardType="url" autoCapitalize="none" autoCorrect={false} placeholder="https://" />
-        </Field>
-      </View>
-
-      <ContactFields contact={contact} setContact={setContact} />
-      {err ? <Notice tone="bad">{err}</Notice> : null}
-      <Text style={[st.hint, { marginBottom: 10 }]}>You will see the team’s reply and progress under My requests.</Text>
-      <Button title="Request this page" icon={<Send size={16} color="#FFFFFF" />} onPress={submit} loading={send.isPending} />
-    </View>
-  );
-}
-
-/* ───────────────── Add Custom Design / Theme ───────────────── */
-const EMPTY_CUSTOM = { areas: ['FULL_THEME'] as string[], targetPage: TARGET_PAGES[0], otherTarget: '', title: '', description: '', referenceUrl: '', primary: '#1D4ED8', accent: '#F59E0B', mode: 'either', font: '' };
-
-function ColorField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
-  const valid = HEX6.test(value);
-  return (
-    <View style={{ marginBottom: 14 }}>
-      <Label>{label}</Label>
-      <View style={st.colorRow}>
-        <View style={[st.colorSwatch, { backgroundColor: valid ? value : '#FFFFFF' }]} />
-        <TextInput
-          value={value}
-          onChangeText={(t) => onChange(t.trim().toUpperCase().slice(0, 7))}
-          autoCapitalize="characters"
-          autoCorrect={false}
-          maxLength={7}
-          placeholder="#1D4ED8"
-          placeholderTextColor={C.faint}
-          style={st.colorInput}
-        />
-      </View>
-      {!valid && value ? <Text style={[st.hint, { color: '#DC2626' }]}>Use a hex code like #1D4ED8.</Text> : null}
-      <View style={[st.ideas, { marginTop: 8 }]}>
-        {SWATCHES.map((c) => (
-          <Pressable key={c} onPress={() => onChange(c)} style={[st.dotSwatch, { backgroundColor: c }, value.toUpperCase() === c && st.dotSwatchOn]} accessibilityLabel={`${label} ${c}`} />
-        ))}
-      </View>
-    </View>
-  );
-}
-
-function CustomForm({ data, onSent }: { data: Data | undefined; onSent: () => void }) {
-  const [f, setF] = useState(EMPTY_CUSTOM);
-  const [contact, setContact] = useContact(data);
-  const [err, setErr] = useState('');
-  const has = (a: string) => f.areas.includes(a);
-  const toggle = (a: string) => setF((x) => ({ ...x, areas: x.areas.includes(a) ? x.areas.filter((y) => y !== a) : [...x.areas, a] }));
-  const target = f.targetPage === 'Another page…' ? f.otherTarget : f.targetPage;
-
-  const send = useMutation({
-    mutationFn: () =>
-      api('/dealer/design-requests', {
-        method: 'POST',
-        body: {
-          requestCategory: 'CUSTOM_THEME',
-          designAreas: f.areas,
-          title: f.title,
-          targetPage: has('NEW_SECTION') ? target : '',
-          description: f.description,
-          colorPreferences: has('COLORS_TYPOGRAPHY') ? { primary: f.primary, accent: f.accent, mode: f.mode, font: f.font } : undefined,
-          referenceUrl: f.referenceUrl,
-          contactPreference: contact.pref,
-          contactEmail: contact.email,
-          contactPhone: contact.phone,
-        },
-      }),
-    onSuccess: () => {
-      notify(true);
-      setF(EMPTY_CUSTOM);
-      onSent();
-      Alert.alert('Design request sent', 'The platform team will review it and reply here under My requests.');
-    },
-    onError: (e) => {
-      notify(false);
-      setErr((e as Error).message);
-    },
-  });
-  const submit = () => {
-    setErr('');
-    if (!f.areas.length) return setErr('Choose what you would like to customize.');
-    if (f.title.trim().length < 3) return setErr('Give your request a short title / summary.');
-    if (f.description.trim().length < 10) return setErr('Describe what you want in the design brief.');
-    if (has('NEW_SECTION') && !target.trim()) return setErr('Choose the page the new section should go on.');
-    if (has('COLORS_TYPOGRAPHY') && (!HEX6.test(f.primary) || !HEX6.test(f.accent))) return setErr('Use hex codes like #1D4ED8 for the colors.');
-    if (contact.pref === 'EMAIL' && !contact.email.trim()) return setErr('Enter your email, or choose another contact method.');
-    if (contact.pref === 'PHONE' && !contact.phone.trim()) return setErr('Enter your phone number, or choose another contact method.');
-    send.mutate();
-  };
-
-  return (
-    <View style={[st.form, { borderTopColor: '#10B981' }]}>
-      <Label required right={<Text style={st.hint}>Choose one or more</Text>}>
-        What would you like to customize?
-      </Label>
-      <View style={{ gap: 8 }}>
-        {AREAS.map((a) => {
-          const on = has(a.id);
-          return (
-            <Pressable key={a.id} onPress={() => toggle(a.id)} style={[st.area, on && st.areaOn]} accessibilityRole="checkbox" accessibilityState={{ checked: on }}>
-              <View style={[st.areaIcon, on && { backgroundColor: '#059669' }]}>
-                <a.Icon size={16} color={on ? '#FFFFFF' : '#475569'} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={st.choiceTitle}>{a.label}</Text>
-                <Text style={st.choiceText}>{a.desc}</Text>
-              </View>
-              <View style={[st.check, on && { backgroundColor: '#059669', borderColor: '#059669' }]}>{on ? <Check size={12} color="#FFFFFF" strokeWidth={3} /> : null}</View>
+      <Text style={st.hint}>Logos, banners, shop photos or screenshots of websites you like.</Text>
+      <View style={st.images}>
+        {images.map((p, i) => (
+          <View key={p.uri} style={st.thumb}>
+            <Image source={{ uri: p.uri }} style={{ width: '100%', height: '100%' }} />
+            <Pressable onPress={() => setImages((cur) => cur.filter((_, j) => j !== i))} disabled={busy} style={st.thumbX} accessibilityLabel={`Remove ${p.name}`}>
+              <X size={13} color="#FFFFFF" />
             </Pressable>
-          );
-        })}
+          </View>
+        ))}
+        {images.length < MAX_IMAGES ? (
+          <Pressable onPress={() => void addImages()} disabled={busy} style={st.addImg} accessibilityRole="button">
+            <Plus size={20} color={C.muted} />
+            <Text style={st.addImgText}>Add images</Text>
+          </Pressable>
+        ) : null}
       </View>
 
-      {has('NEW_SECTION') ? (
-        <View style={st.sub}>
-          <Field label="Which page should the new section go on?">
-            <Select value={f.targetPage} options={TARGET_PAGES} onChange={(x) => setF({ ...f, targetPage: x })} title="Page" />
-          </Field>
-          {f.targetPage === 'Another page…' ? <Input value={f.otherTarget} onChangeText={(t) => setF({ ...f, otherTarget: t })} maxLength={120} placeholder="Which page?" /> : null}
-        </View>
-      ) : null}
+      {error ? <Text style={st.error}>{error}</Text> : null}
+      <View style={st.foot}>
+        {sending ? <Text style={st.hint}>{sending}</Text> : null}
+        <Button title="Send request" icon={<Send size={16} color="#FFFFFF" />} onPress={() => void submit()} loading={busy} />
+      </View>
 
-      {has('COLORS_TYPOGRAPHY') ? (
-        <View style={st.sub}>
-          <ColorField label="Primary color" value={f.primary} onChange={(v) => setF({ ...f, primary: v })} />
-          <ColorField label="Accent color" value={f.accent} onChange={(v) => setF({ ...f, accent: v })} />
-          <Label>Light or dark look</Label>
-          <View style={[st.segRow, { marginBottom: 14 }]}>
-            {(
-              [
-                ['light', 'Light', Sun],
-                ['dark', 'Dark', Moon],
-                ['either', 'Either', Monitor],
-              ] as const
-            ).map(([v, l, Icon]) => {
-              const on = f.mode === v;
-              return (
-                <Pressable key={v} onPress={() => setF({ ...f, mode: v })} style={[st.segItem, on && { backgroundColor: '#059669' }]} accessibilityRole="radio" accessibilityState={{ checked: on }}>
-                  <Icon size={14} color={on ? '#FFFFFF' : '#475569'} />
-                  <Text style={[st.segItemText, on && { color: '#FFFFFF' }]}>{l}</Text>
-                </Pressable>
-              );
-            })}
+      {/* "Pick a color" (the web's color input) */}
+      <Modal visible={pickOpen} transparent animationType="slide" statusBarTranslucent onRequestClose={() => setPickOpen(false)}>
+        <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(15,23,42,0.45)' }]} onPress={() => setPickOpen(false)} />
+        <View style={[st.sheet, { paddingBottom: insets.bottom + 16 }]}>
+          <View style={st.sheetHead}>
+            <Text style={st.sheetTitle}>Pick a color</Text>
+            <Pressable onPress={() => setPickOpen(false)} hitSlop={10} accessibilityLabel="Close">
+              <X size={22} color={C.muted} />
+            </Pressable>
           </View>
-          <Field label="Font style">
-            <Input value={f.font} onChangeText={(t) => setF({ ...f, font: t })} maxLength={60} placeholder="e.g. Modern sans-serif" />
-          </Field>
-          <View style={[st.ideas, { marginTop: -6 }]}>
-            {FONTS.map((x) => (
-              <Pressable key={x} onPress={() => setF({ ...f, font: x })} style={[st.idea, { backgroundColor: '#ECFDF5' }]}>
-                <Text style={[st.ideaText, { color: '#047857' }]}>{x}</Text>
-              </Pressable>
+          <View style={st.swatches}>
+            {PICK_COLORS.map((c) => (
+              <Pressable
+                key={c}
+                onPress={() => {
+                  tap();
+                  addPreset(c);
+                  setPickOpen(false);
+                }}
+                style={[st.swatch, { backgroundColor: c }]}
+                accessibilityLabel={`Add ${c}`}
+              />
             ))}
           </View>
+          <Text style={[st.hint, { paddingHorizontal: 20 }]}>The color code is added to your color preference.</Text>
         </View>
-      ) : null}
-
-      <View style={{ marginTop: 18 }}>
-        <Field label="Title / summary *">
-          <Input value={f.title} onChangeText={(t) => setF({ ...f, title: t })} maxLength={120} placeholder="e.g. Premium dark theme with our red brand color" />
-        </Field>
-        <Field label="Target pages & detailed design brief *" hint="Which pages, layout, colors, animations, how a section should behave — the more the better.">
-          <Input
-            multiline
-            value={f.description}
-            onChangeText={(t) => setF({ ...f, description: t })}
-            maxLength={5000}
-            placeholder="e.g. Home page: full-width video of our lot at the top, then featured trucks…"
-            style={{ minHeight: 130 }}
-          />
-        </Field>
-        <Field label="Reference / inspiration URLs (optional)" hint="One link per line, up to 5.">
-          <Input multiline value={f.referenceUrl} onChangeText={(t) => setF({ ...f, referenceUrl: t })} maxLength={2600} autoCapitalize="none" autoCorrect={false} placeholder={'https://\nhttps://'} style={{ minHeight: 80 }} />
-        </Field>
-      </View>
-
-      <ContactFields contact={contact} setContact={setContact} />
-      {err ? <Notice tone="bad">{err}</Notice> : null}
-      <Text style={[st.hint, { marginBottom: 10 }]}>You will see the team’s reply and progress under My requests.</Text>
-      <Button title="Send design request" variant="success" icon={<Send size={16} color="#FFFFFF" />} onPress={submit} loading={send.isPending} />
+      </Modal>
     </View>
   );
 }
 
-/* ───────────────── side cards ───────────────── */
+/* ───────────────── side card ───────────────── */
 function SupportCard({ data }: { data: Data | undefined }) {
   const s = data?.support;
   const open = (url: string) => void Linking.openURL(url).catch(() => Alert.alert('Could not open', url));
@@ -514,7 +287,7 @@ function SupportCard({ data }: { data: Data | undefined }) {
         <Sparkles size={16} color="#FCD34D" />
         <Text style={st.supportTitle}>Need to discuss directly?</Text>
       </View>
-      <Text style={st.supportText}>{s?.note || 'Talk to the platform team about your idea — we are happy to help you plan it.'}</Text>
+      <Text style={st.supportText}>{s?.note || 'Talk to the platform team about your idea.'}</Text>
       {s?.email ? (
         <Pressable onPress={() => open(`mailto:${s.email}?subject=${encodeURIComponent('Website request')}`)} style={st.supportBtn}>
           <Mail size={16} color="#93C5FD" />
@@ -533,31 +306,7 @@ function SupportCard({ data }: { data: Data | undefined }) {
           </Pressable>
         </>
       ) : null}
-      {data && !s?.email && !s?.phone ? <Text style={[st.supportText, { marginTop: 10 }]}>Send a request with the form — the team replies here.</Text> : null}
-    </View>
-  );
-}
-
-function HowItWorks() {
-  return (
-    <View style={st.card}>
-      <Text style={st.cardTitle}>How it works</Text>
-      {[
-        ['Send your request', 'Describe what you would like added.'],
-        ['We review it', 'The team checks it and may ask questions.'],
-        ['We build it', 'You can follow the progress below.'],
-        ['It goes live', 'Your website is updated — nothing to install.'],
-      ].map(([t, d], i) => (
-        <View key={t} style={{ flexDirection: 'row', gap: 12, marginTop: 12 }}>
-          <View style={st.stepNum}>
-            <Text style={st.stepNumText}>{i + 1}</Text>
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={st.stepTitle}>{t}</Text>
-            <Text style={st.hint}>{d}</Text>
-          </View>
-        </View>
-      ))}
+      {data && !s?.email && !s?.phone ? <Text style={[st.supportText, { marginTop: 4 }]}>Send a request with the form — the team replies here.</Text> : null}
     </View>
   );
 }
@@ -573,12 +322,12 @@ function MyRequests({ data, highlight }: { data: Data | undefined; highlight: Ca
       <View style={st.reqHead}>
         <Text style={st.cardTitle}>My requests</Text>
         <Text style={st.hint}>Status and replies from the platform team.</Text>
-        <View style={[st.ideas, { marginTop: 10 }]}>
+        <View style={[st.chips, { marginTop: 10 }]}>
           {(
             [
               ['all', `All (${all.length})`, '#0F172A'],
               ['ADD_PAGE', `Pages (${count('ADD_PAGE')})`, '#2563EB'],
-              ['CUSTOM_THEME', `Custom design (${count('CUSTOM_THEME')})`, '#059669'],
+              ['CUSTOM_THEME', `Own theme (${count('CUSTOM_THEME')})`, '#059669'],
             ] as const
           ).map(([v, l, c]) => {
             const on = show === v;
@@ -594,13 +343,21 @@ function MyRequests({ data, highlight }: { data: Data | undefined; highlight: Ca
       {items.map((r) => {
         const s = STATUS[r.status] || STATUS.NEW;
         const page = r.requestCategory === 'ADD_PAGE';
+        const meta = [
+          page && r.pageSlug ? `/${r.pageSlug}` : '',
+          !page && r.designAreas?.length ? r.designAreas.map((a) => AREA_LABEL[a] || a).join(', ') : '',
+          r.voiceNoteUrl ? 'Voice note' : '',
+          r.images?.length ? `${r.images.length} image${r.images.length === 1 ? '' : 's'}` : '',
+          `Sent ${fmtDate(r.createdAt)}`,
+          r.updatedAt !== r.createdAt ? `Updated ${fmtDate(r.updatedAt)}` : '',
+        ].filter(Boolean);
         return (
           <View key={r.id} style={[st.req, { borderLeftColor: page ? '#3B82F6' : '#10B981' }]}>
             <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={st.reqTitle}>{r.title}</Text>
                 <View style={[st.kind, { backgroundColor: page ? '#DBEAFE' : '#D1FAE5' }]}>
-                  <Text style={[st.kindText, { color: page ? '#1D4ED8' : '#047857' }]}>{page ? 'Add Page' : 'Custom Theme'}</Text>
+                  <Text style={[st.kindText, { color: page ? '#1D4ED8' : '#047857' }]}>{page ? 'Add Pages' : 'Build Your Own Theme'}</Text>
                 </View>
               </View>
               <View style={[st.status, { backgroundColor: s.bg }]}>
@@ -608,14 +365,9 @@ function MyRequests({ data, highlight }: { data: Data | undefined; highlight: Ca
                 <Text style={[st.statusText, { color: s.fg }]}>{s.label}</Text>
               </View>
             </View>
-            <Text style={[st.hint, { marginTop: 4 }]}>
-              {page && r.pageSlug ? `/${r.pageSlug} · ` : ''}
-              {!page && r.designAreas?.length ? `${r.designAreas.map((a) => AREAS.find((x) => x.id === a)?.label || a).join(', ')} · ` : ''}
-              Sent {fmtDate(r.createdAt)}
-              {r.updatedAt !== r.createdAt ? ` · Updated ${fmtDate(r.updatedAt)}` : ''}
-            </Text>
+            <Text style={[st.hint, { marginTop: 4 }]}>{meta.join(' · ')}</Text>
             {s.step > 0 ? (
-              <View style={st.steps}>
+              <View style={st.steps} accessibilityLabel={`Step ${s.step} of 4`}>
                 {[1, 2, 3, 4].map((n) => (
                   <View key={n} style={[st.stepBar, n <= s.step && { backgroundColor: s.step === 4 ? '#10B981' : page ? '#2563EB' : '#059669' }]} />
                 ))}
@@ -640,28 +392,30 @@ export function DesignRequestsScreen({ mode }: { mode: 'pages' | 'custom' }) {
   const q = useQuery({ queryKey: ['design-requests'], queryFn: () => api<Data>('/dealer/design-requests') });
   const reload = () => void qc.invalidateQueries({ queryKey: ['design-requests'] });
 
+  // see the team's replies without pulling down: refreshed every minute while this screen is open
+  useEffect(() => {
+    const id = setInterval(() => void q.refetch(), 60_000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   if (q.isLoading) return <Loading />;
-  if (q.error && !(q.error instanceof ApiError && q.error.status === 403)) return <ErrorView message={(q.error as Error).message} onRetry={() => void q.refetch()} />;
   const denied = q.error instanceof ApiError && q.error.status === 403;
+  if (q.error && !denied) return <ErrorView message={(q.error as Error).message} onRetry={() => void q.refetch()} />;
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={90}>
       <Screen refreshing={q.isRefetching} onRefresh={() => void q.refetch()}>
         <DesignSubNav />
-        <Text style={[st.eyebrow, { color: mode === 'pages' ? C.primary : '#047857' }]}>Themes & Designs</Text>
-        <Text style={st.h1}>{mode === 'pages' ? 'Add a new page' : 'Add a custom design / theme'}</Text>
-        <Text style={st.lead}>
-          {mode === 'pages'
-            ? 'Ask for a brand-new page on your website — a service department, warranty info, reviews, your team or a landing page. We build it and let you know when it is live.'
-            : 'Ask for a bespoke theme for your brand, a new section on an existing page, new colors and fonts, or a redesigned header, menu or footer.'}
-        </Text>
+        <Text style={[st.eyebrow, { color: mode === 'pages' ? C.primary : '#047857' }]}>Design & colors</Text>
+        <Text style={st.h1}>{mode === 'pages' ? 'Add Pages' : 'Build Your Own Theme'}</Text>
+        <Text style={st.lead}>Tell us what you need in a few words or record a quick voice note—our team will build it for you.</Text>
         {denied ? (
           <Notice tone="warn">Your login does not have the “Design & colors” permission. Ask your dealership admin.</Notice>
         ) : (
           <>
-            {mode === 'pages' ? <PageForm data={q.data} onSent={reload} /> : <CustomForm data={q.data} onSent={reload} />}
+            <SimpleForm key={mode} mode={mode} data={q.data} onSent={reload} />
             <SupportCard data={q.data} />
-            <HowItWorks />
             <MyRequests data={q.data} highlight={mode === 'pages' ? 'ADD_PAGE' : 'CUSTOM_THEME'} />
           </>
         )}
@@ -678,40 +432,29 @@ const st = StyleSheet.create({
   eyebrow: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.8 },
   h1: { fontSize: 24, fontWeight: '800', color: C.ink, letterSpacing: -0.4, marginTop: 2 },
   lead: { fontSize: 14, color: C.muted, marginTop: 4, marginBottom: 16, lineHeight: 20 },
-  form: { backgroundColor: '#FFFFFF', borderRadius: R.lg, borderWidth: 1, borderColor: '#E2E8F0', borderTopWidth: 4, padding: 16, marginBottom: 14, ...SHADOW },
-  labelRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, marginBottom: 8 },
-  label: { fontSize: 12, fontWeight: '600', color: C.muted, textTransform: 'uppercase', letterSpacing: 0.5, flexShrink: 1 },
+  form: { backgroundColor: '#FFFFFF', borderRadius: R.lg, borderWidth: 1, borderColor: '#E2E8F0', padding: 16, marginBottom: 14, ...SHADOW },
+  labelRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
+  label: { fontSize: 14, fontWeight: '600', color: C.ink },
+  input: { minHeight: 46, borderWidth: 1, borderColor: C.lineStrong, borderRadius: R.sm, backgroundColor: '#FFFFFF', paddingHorizontal: 12, fontSize: 16, color: C.ink },
+  area: { minHeight: 120, paddingTop: 10, textAlignVertical: 'top' },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 999, borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#FFFFFF', paddingHorizontal: 12, paddingVertical: 5 },
+  chipDashed: { borderStyle: 'dashed', borderColor: '#CBD5E1' },
+  chipText: { fontSize: 12, fontWeight: '500', color: C.text },
+  rainbow: { width: 14, height: 14, borderRadius: 7, borderWidth: 3, borderColor: '#F59E0B', backgroundColor: '#3B82F6' },
   hint: { fontSize: 12, color: C.muted, lineHeight: 17 },
-  ideas: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  idea: { backgroundColor: '#EFF6FF', borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3, marginTop: 8 },
-  ideaText: { fontSize: 11, fontWeight: '500', color: C.primary },
-  slugBox: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: C.lineStrong, borderRadius: R.sm, backgroundColor: '#FFFFFF', minHeight: 46 },
-  slugPre: { paddingLeft: 12, fontSize: 15, color: C.faint, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
-  slugInput: { flex: 1, paddingHorizontal: 4, fontSize: 15, color: C.ink, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
-  choice: { borderWidth: 1, borderColor: '#E2E8F0', borderRadius: R.md, paddingHorizontal: 12, paddingVertical: 10 },
-  choiceOn: { borderColor: '#2563EB', backgroundColor: 'rgba(239,246,255,0.7)', borderWidth: 2, paddingHorizontal: 11, paddingVertical: 9 },
-  choiceTitle: { fontSize: 14, fontWeight: '700', color: C.ink },
-  choiceText: { fontSize: 12, color: C.muted, marginTop: 1 },
-  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: '#E2E8F0', borderRadius: R.sm, paddingHorizontal: 12, minHeight: 42 },
-  checkRowOn: { borderColor: '#3B82F6', backgroundColor: 'rgba(239,246,255,0.6)' },
-  checkText: { fontSize: 14, color: C.ink, flex: 1 },
-  check: { width: 18, height: 18, borderRadius: 4, borderWidth: 1, borderColor: '#CBD5E1', alignItems: 'center', justifyContent: 'center' },
-  checkOn: { backgroundColor: '#2563EB', borderColor: '#2563EB' },
-  customTag: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#2563EB', borderRadius: 999, paddingLeft: 10, paddingRight: 8, paddingVertical: 4 },
-  customTagText: { fontSize: 12, fontWeight: '600', color: '#FFFFFF' },
-  segRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, padding: 4, borderRadius: R.sm, borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#F8FAFC', alignSelf: 'flex-start' },
-  segItem: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 6 },
-  segItemOn: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0' },
-  segItemText: { fontSize: 13, fontWeight: '500', color: '#475569' },
-  area: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, borderWidth: 1, borderColor: '#E2E8F0', borderRadius: R.md, padding: 12 },
-  areaOn: { borderColor: '#059669', backgroundColor: 'rgba(236,253,245,0.6)', borderWidth: 2, padding: 11 },
-  areaIcon: { width: 36, height: 36, borderRadius: R.sm, backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' },
-  sub: { marginTop: 14, borderRadius: R.md, borderWidth: 1, borderColor: '#D1FAE5', backgroundColor: 'rgba(236,253,245,0.4)', padding: 14 },
-  colorRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: C.lineStrong, borderRadius: R.sm, backgroundColor: '#FFFFFF', paddingHorizontal: 8, minHeight: 46 },
-  colorSwatch: { width: 32, height: 28, borderRadius: 6, borderWidth: 1, borderColor: '#E2E8F0' },
-  colorInput: { flex: 1, fontSize: 15, color: C.ink, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
-  dotSwatch: { width: 28, height: 28, borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0' },
-  dotSwatchOn: { borderWidth: 3, borderColor: C.ink },
+  images: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 10 },
+  thumb: { width: 88, height: 88, borderRadius: R.md, overflow: 'hidden', borderWidth: 1, borderColor: '#E2E8F0', backgroundColor: '#F1F5F9' },
+  thumbX: { position: 'absolute', top: 4, right: 4, width: 24, height: 24, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' },
+  addImg: { width: 88, height: 88, borderRadius: R.md, borderWidth: 2, borderStyle: 'dashed', borderColor: '#CBD5E1', alignItems: 'center', justifyContent: 'center', gap: 2 },
+  addImgText: { fontSize: 12, fontWeight: '500', color: C.muted },
+  error: { marginTop: 14, borderRadius: R.sm, backgroundColor: '#FEF2F2', paddingHorizontal: 12, paddingVertical: 8, fontSize: 14, color: '#B91C1C' },
+  foot: { marginTop: 16, paddingTop: 14, borderTopWidth: 1, borderTopColor: C.lineSoft, gap: 8 },
+  sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: '#FFFFFF', borderTopLeftRadius: 16, borderTopRightRadius: 16, gap: 12 },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: C.lineSoft },
+  sheetTitle: { fontSize: 16, fontWeight: '700', color: C.ink },
+  swatches: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingHorizontal: 20 },
+  swatch: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: '#E2E8F0' },
   support: { borderRadius: R.lg, backgroundColor: '#0F172A', padding: 16, marginBottom: 14, gap: 8 },
   supportTitle: { fontSize: 14, fontWeight: '600', color: '#FFFFFF' },
   supportText: { fontSize: 13, color: '#CBD5E1', lineHeight: 19 },
@@ -719,9 +462,6 @@ const st = StyleSheet.create({
   supportBtnText: { fontSize: 14, fontWeight: '500', color: '#FFFFFF', flexShrink: 1 },
   card: { backgroundColor: '#FFFFFF', borderRadius: R.lg, borderWidth: 1, borderColor: '#E2E8F0', padding: 16, marginBottom: 14, ...SHADOW },
   cardTitle: { fontSize: 15, fontWeight: '600', color: C.ink },
-  stepNum: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center' },
-  stepNumText: { fontSize: 12, fontWeight: '700', color: C.primary },
-  stepTitle: { fontSize: 14, fontWeight: '700', color: '#1E293B' },
   reqHead: { padding: 16, borderBottomWidth: 1, borderBottomColor: C.lineSoft },
   filter: { borderRadius: 999, backgroundColor: '#F1F5F9', paddingHorizontal: 12, paddingVertical: 5 },
   filterText: { fontSize: 12, fontWeight: '600', color: '#475569' },

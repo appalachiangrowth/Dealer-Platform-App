@@ -16,6 +16,7 @@ import type { Vehicle, VinDecode } from '../lib/types';
 import { C, R } from '../lib/theme';
 import { DecodedCard, type DecodedItem } from '../components/DecodedCard';
 import { WalkaroundRecorder, type RecordedVideo } from '../components/WalkaroundRecorder';
+import { VoiceInputButton } from '../components/Voice';
 import { Button, Cell, Field, Grid, Input, Notice, Select, notify, s as ui, tap } from '../components/ui';
 
 /**
@@ -1584,6 +1585,16 @@ export function AddVehicleScreen({ manual = false }: { manual?: boolean }) {
                 <Field dense label="Dealer notes (optional)" hint="Anything else buyers should know. Written into the description word for word; AI won’t add history details.">
                   <Input dense multiline value={you.notes} onChangeText={(t) => setYou({ ...you, notes: t })} placeholder="e.g. Full service records, new tires, one owner" style={{ minHeight: 80 }} />
                 </Field>
+                {/* Voice: say the notes instead of typing them (POST /dealer/ai/transcribe) */}
+                <View style={{ alignSelf: 'flex-start', marginTop: -4, marginBottom: 8 }}>
+                  <VoiceInputButton
+                    label="Speak notes"
+                    available={!!status?.voice}
+                    title="Dealer notes by voice"
+                    hint="Say what buyers should know — e.g. “one owner, full service records, new tires.” You can fix the text before it is added."
+                    onText={(t) => setYou((y) => ({ ...y, notes: y.notes.trim() ? `${y.notes.trim()} ${t}` : t }))}
+                  />
+                </View>
               </Cell>
             </Grid>
           </View>

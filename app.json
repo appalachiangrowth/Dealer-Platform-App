@@ -3,7 +3,7 @@
     "name": "Dealer Platform",
     "slug": "dealer-platform-app",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "scheme": "dealerapp",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -71,6 +71,22 @@
           "photosPermission": "Choose vehicle photos, walkaround videos, and your dealership logo."
         }
       ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Record walkaround videos of your vehicles in the app, take vehicle photos, and scan a buyer’s driver’s license.",
+          "microphonePermission": "Record sound with your walkaround videos so AI can hear what you say about the vehicle.",
+          "recordAudioAndroid": true,
+          "barcodeScannerEnabled": false
+        }
+      ],
+      [
+        "expo-screen-orientation",
+        {
+          "initialOrientation": "PORTRAIT_UP"
+        }
+      ],
+      "expo-video",
       "expo-status-bar"
     ],
     "extra": {

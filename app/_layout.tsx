@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import * as ScreenOrientation from 'expo-screen-orientation';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SessionProvider, useSession } from '../src/lib/session';
@@ -25,6 +26,12 @@ function AuthGate() {
 
   return null;
 }
+
+/**
+ * The app is portrait; only the walkaround recorder turns the screen to landscape (app.json allows both, and
+ * src/components/WalkaroundRecorder.tsx locks landscape while it films, then portrait again).
+ */
+void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => undefined);
 
 export default function RootLayout() {
   const [client] = useState(

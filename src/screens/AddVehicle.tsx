@@ -15,6 +15,7 @@ import { listingDescription } from '../lib/listing-description';
 import type { Vehicle, VinDecode } from '../lib/types';
 import { C, R } from '../lib/theme';
 import { DecodedCard, type DecodedItem } from '../components/DecodedCard';
+import { WalkaroundRecorder, type RecordedVideo } from '../components/WalkaroundRecorder';
 import { Button, Cell, Field, Grid, Input, Notice, Select, notify, s as ui, tap } from '../components/ui';
 
 /**
@@ -478,10 +479,22 @@ export function AddVehicleScreen({ manual = false }: { manual?: boolean }) {
 
   /* ---------------- AI Smart Input: one place to start (video, photos or VIN) ---------------- */
   /** Record / Upload walkaround video. Photos added before are replaced by the ones taken from the video (asked first). */
-  const startVideo = async (from: 'camera' | 'library') => {
+  /** Record Video opens the in-app guided recorder (web LandscapeVideoRecorder), not the phone's camera app */
+  const [recorderOpen, setRecorderOpen] = useState(false);
+  /** the recorded file goes into the same pipeline as a picked video (upload → frames → AI) */
+  const onRecorded = (v: RecordedVideo) => {
+    setMode('video');
+    const asset: ImagePicker.ImagePickerAsset = { uri: v.uri, width: 1920, height: 1080, type: 'video', duration: v.durationMs, fileName: v.fileName, mimeType: v.mimeType };
+    void handleVideo(asset);
+  };
+  const startVideo = async (from: 'camera' | 'library' | 'system') => {
     if (!canVideo) return;
     const go = async () => {
-      const a = await pickAssets(from, 'videos');
+      if (from === 'camera') {
+        setRecorderOpen(true);
+        return;
+      }
+      const a = await pickAssets(from === 'system' ? 'camera' : 'library', 'videos');
       if (!a) return;
       setMode('video');
       void handleVideo(a[0]);
@@ -1666,6 +1679,7 @@ export function AddVehicleScreen({ manual = false }: { manual?: boolean }) {
           ) : null}
         </View>
       </ScrollView>
+      <WalkaroundRecorder open={recorderOpen} onClose={() => setRecorderOpen(false)} onVideoReady={onRecorded} onUseSystemCamera={() => void startVideo('system')} />
     </KeyboardAvoidingView>
   );
 }
